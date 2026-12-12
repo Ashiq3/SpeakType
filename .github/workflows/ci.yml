@@ -65,6 +65,16 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug lintDebug testDebugUnitTest
 
+      - name: Upload lint and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports
+          if-no-files-found: ignore
+          path: |
+            android-app/app/build/reports/**
+            android-app/app/build/test-results/**
+
       # Production signing: if a release keystore Secret is present, restore it.
       # Otherwise the release build silently falls back to the shared debug key —
       # which the signing verification below rejects on the rolling publish path.
