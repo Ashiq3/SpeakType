@@ -451,12 +451,15 @@ class FrozenApkSourceTests(unittest.TestCase):
             helper.sys, "frozen", True, create=True
         ), mock.patch.object(helper.sys, "executable", str(exe_dir / "SpeakType.exe")):
             sources = state.release_sources()
-        self.assertIn(exe_dir / "app-debug.apk", sources)
-        self.assertIn(exe_dir / "app-release.apk", sources)
+        # frozen_exe_apk_paths() resolves sys.executable, so compare resolved paths
+        # (temp dirs may be given in 8.3 short form, e.g. RUNNER~1 on CI runners).
+        resolved_exe_dir = exe_dir.resolve()
+        self.assertIn(resolved_exe_dir / "app-debug.apk", sources)
+        self.assertIn(resolved_exe_dir / "app-release.apk", sources)
 
         with mock.patch.object(helper.sys, "frozen", False, create=True):
             sources = state.release_sources()
-        self.assertNotIn(exe_dir / "app-debug.apk", sources)
+        self.assertNotIn(resolved_exe_dir / "app-debug.apk", sources)
 
     def test_apk_beside_the_frozen_exe_is_published(self) -> None:
         exe_dir = self.root / "exe"
