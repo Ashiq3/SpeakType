@@ -17,7 +17,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.ConnectivityManager
-import android.net.Inet4Address
+import java.net.Inet4Address
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build

@@ -196,8 +196,9 @@ class DictationService : Service() {
                 mainHandler.postDelayed(finalizeTimeout, FINALIZE_TIMEOUT_MS)
                 micSession?.stop()
             }
-            // The transcript is already on its way; the timeout guard covers a silent PC.
-            State.FINALIZING, State.SENDING -> Unit
+            // The transcript is already on its way (or retained as FAILED for Retry/Discard);
+            // the timeout guard covers a silent PC.
+            State.FINALIZING, State.SENDING, State.FAILED -> Unit
             State.IDLE -> shutdown()
         }
     }
