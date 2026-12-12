@@ -20,7 +20,7 @@
 
 ## Install blocked — unknown sources
 
-- When installing the APK from the [latest release](https://github.com/Ashiq3/voice-to-pc/releases/tag/latest), Android asks you to allow SpeakType to install unknown apps. Grant it for SpeakType only.
+- When installing the APK from the [latest release](https://github.com/Ashiq3/SpeakType/releases/tag/latest), Android asks you to allow SpeakType to install unknown apps. Grant it for SpeakType only.
 - If the system dialog does not appear, open the phone's **Settings > Security > Install unknown apps** (wording varies by Android version), select **SpeakType**, and allow.
 
 ## Debug signing — installing a new build

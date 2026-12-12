@@ -1443,7 +1443,7 @@ class MainActivity : AppCompatActivity() {
         worker.execute {
             try {
                 // `latest` is a prerelease tag, so /releases/latest (stable-only) would miss it.
-                val url = URL("https://api.github.com/repos/Ashiq3/voice-to-pc/releases/tags/latest")
+                val url = URL("https://api.github.com/repos/Ashiq3/SpeakType/releases/tags/latest")
                 val connection = (url.openConnection() as HttpsURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000

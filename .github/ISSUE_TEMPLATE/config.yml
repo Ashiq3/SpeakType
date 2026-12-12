@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Documentation and usage
-    url: https://github.com/Ashiq3/voice-to-pc/blob/main/README.md
+    url: https://github.com/Ashiq3/SpeakType/blob/main/README.md
     about: Please read the README before filing an issue.
   - name: Security issues
-    url: https://github.com/Ashiq3/voice-to-pc/security/advisories/new
+    url: https://github.com/Ashiq3/SpeakType/security/advisories/new
     about: Report vulnerabilities privately via GitHub Security Advisories. See SECURITY.md. Do not open a public issue for security reports.
