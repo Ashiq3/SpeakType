@@ -6,8 +6,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Least privilege by default; only the Android job (which publishes the rolling
+# `latest` prerelease on main) is granted write access below.
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows-tests:
@@ -15,7 +21,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -35,22 +41,33 @@ jobs:
   android:
     name: Android build
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Check out source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
-      - name: Build debug APK
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Build debug APK, lint and unit tests
         working-directory: android-app
-        run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug lintDebug testDebugUnitTest
 
       # Production signing: if a release keystore Secret is present, restore it.
-      # Otherwise the release build silently falls back to the shared debug key.
+      # Otherwise the release build silently falls back to the shared debug key —
+      # which the signing verification below rejects on the rolling publish path.
       - name: Restore release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -66,7 +83,38 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: java -classpath gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleRelease
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      # Fail closed on the rolling publish path: if the release secrets are not
+      # provisioned, assembleRelease falls back to the shared debug key and this
+      # step fails the job until the owner adds the GitHub Secrets.
+      - name: Verify release APK is not signed with the debug key
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          APK="android-app/app/build/outputs/apk/release/app-release.apk"
+          DEBUG_FP="$(keytool -list -v -keystore android-app/app/keystore/speaktype-debug.jks -storepass voicetopc 2>/dev/null | sed -n 's/.*SHA256:[[:space:]]*//p' | head -n 1 | tr -d ': \r' | tr '[:upper:]' '[:lower:]')"
+          APKSIGNER=""
+          for cand in "$(command -v apksigner || true)" "${ANDROID_HOME:-}/build-tools/36.0.0/apksigner" "${ANDROID_SDK_ROOT:-}/build-tools/36.0.0/apksigner"; do
+            if [ -n "$cand" ] && [ -x "$cand" ]; then APKSIGNER="$cand"; break; fi
+          done
+          RELEASE_FP=""
+          if [ -n "$APKSIGNER" ]; then
+            RELEASE_FP="$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | sed -n 's/.*certificate SHA-256 digest:[[:space:]]*//p' | head -n 1 | tr -d ': \r' | tr '[:upper:]' '[:lower:]')"
+          fi
+          if [ -z "$RELEASE_FP" ]; then
+            RELEASE_FP="$(keytool -printcert -jarfile "$APK" 2>/dev/null | sed -n 's/.*SHA256:[[:space:]]*//p' | head -n 1 | tr -d ': \r' | tr '[:upper:]' '[:lower:]')"
+          fi
+          if [ -z "$RELEASE_FP" ] || [ -z "$DEBUG_FP" ]; then
+            echo "::error::Could not determine the release APK signing certificate; refusing to publish."
+            exit 1
+          fi
+          if [ "$RELEASE_FP" = "$DEBUG_FP" ]; then
+            echo "::error::Release APK is signed with the shared debug key ($DEBUG_FP). Provision the KEYSTORE_* GitHub Secrets; releases must not publish debug-signed builds."
+            exit 1
+          fi
+          echo "Release APK signing verified: signed with a non-debug key ($RELEASE_FP)."
 
       - name: Generate checksums
         run: |

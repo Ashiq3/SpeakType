@@ -1,6 +1,7 @@
 """Persistent user settings for SpeakType for Windows."""
 from __future__ import annotations
 
+import datetime
 import json
 import os
 from dataclasses import dataclass, fields
@@ -38,6 +39,20 @@ def _as_bool(value: object, default: bool) -> bool:
     return default
 
 
+def _preserve_bad_settings(target: Path) -> None:
+    """Move an unreadable settings file aside instead of silently discarding it."""
+    try:
+        if not target.exists():
+            return
+        backup = target.with_name(target.name + ".bad")
+        if backup.exists():
+            stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S%f")
+            backup = target.with_name(f"{target.name}.bad-{stamp}")
+        os.replace(target, backup)
+    except OSError:
+        pass
+
+
 @dataclass
 class AppSettings:
     port: int = DEFAULT_PORT
@@ -55,10 +70,19 @@ class AppSettings:
     def load(cls, path: Path | None = None) -> "AppSettings":
         target = path or cls.settings_path()
         try:
-            raw = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
+            text = target.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return cls()
+        except (OSError, UnicodeError):
+            _preserve_bad_settings(target)
+            return cls()
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError:
+            _preserve_bad_settings(target)
             return cls()
         if not isinstance(raw, dict):
+            _preserve_bad_settings(target)
             return cls()
         known = {field.name for field in fields(cls)}
         values = {key: value for key, value in raw.items() if key in known}

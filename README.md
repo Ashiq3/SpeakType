@@ -43,7 +43,7 @@ You need: a **Windows 10/11 PC**, an **Android 8.0 or newer** phone, and
 2. Run `SpeakType.exe` on the PC.
 3. The first time, Windows asks to let phone connections through the
    firewall. Click **Yes** and confirm the administrator prompt. This is
-   normal — it only opens SpeakType's own door, only for your own network.
+   normal — the rule opens only SpeakType's port, and only from local-subnet devices.
 
 ### Step 2 — Install on the phone
 
@@ -90,8 +90,8 @@ Done. That is the whole setup.
 - Speech is recognised **on the phone first**. Only if that fails does it
   try once online.
 - Output in **Bengali script**, **Banglish** (Bengali written in English
-  letters), or **English**. On Android 14+, the language button may switch
-  automatically between Bangla and English when the recogniser supports it.
+  letters), or **English**. Speech is recognised in Bangla, English, or your
+  phone's default language, according to the language setting you pick.
 - You see a **live preview** of your words on the PC dashboard while you
   talk. Typing happens **once**, only when the final text is sent — never
   twice, even if a message is retried.
@@ -107,10 +107,12 @@ Done. That is the whole setup.
 - If your PC gets a new Wi-Fi address (IP), tap **Reconnect** on the phone —
   it usually finds the PC again by itself. No new scan is needed.
 - **Updates are in the app:** the Talk screen shows an update card when a
-  newer build is available (from your PC, or from GitHub Releases when not
-  paired). Tap it and install. Settings → *Check for app update* does the
-  same thing on demand. Older builds are refused, so you cannot go backwards
-  by mistake.
+  newer build is available. The PC can serve an APK (`app-debug.apk` or
+  `app-release.apk`) placed beside `SpeakType.exe`; when the PC has no newer
+  build, is unreachable, or you are not paired, the phone falls back to
+  GitHub Releases. Tap the card and install. Settings → *Check for app
+  update* does the same thing on demand. Older builds are refused, so you
+  cannot go backwards by mistake.
 
 **Windows app**
 

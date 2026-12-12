@@ -2,6 +2,7 @@ package com.ashiqe.voicetopc
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -101,16 +102,41 @@ internal class SpeechSession(
     }
 
     /**
+     * On Android 12+ prefer the on-device recognizer when the phone reports one is available;
+     * otherwise (older Android, no on-device service, or creation failure) use the standard
+     * recognizer, which keeps the existing EXTRA_PREFER_OFFLINE + one online retry behaviour.
+     * An on-device recognizer cannot go online, so EXTRA_PREFER_OFFLINE is simply left as the
+     * intent already-built flag for that path.
+     */
+    private fun createRecognizer(): SpeechRecognizer? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val onDeviceAvailable = try {
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+            } catch (_: Exception) {
+                false
+            }
+            if (onDeviceAvailable) {
+                try {
+                    return SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                } catch (_: Exception) {
+                    // Fall through to the standard recognizer below.
+                }
+            }
+        }
+        return try {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * Offline packs are preferred, but EXTRA_PREFER_OFFLINE alone makes some speech services
      * reject a language whose offline pack is missing instead of falling back. When that happens
      * we retry once with online recognition allowed so dictation still works without the pack.
      */
     private fun launchRecognizer(callback: Callback, connection: PcConnection, preferOffline: Boolean) {
-        val recognizer = try {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } catch (_: Exception) {
-            null
-        }
+        val recognizer = createRecognizer()
         if (recognizer == null) {
             finished = true
             releaseRecognizer()
@@ -154,7 +180,13 @@ internal class SpeechSession(
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
                         mainHandler.post { callback.onResult(lastPartial) }
-                    else -> fail(callback, friendly(error))
+                    // Any other recognizer failure after real speech: salvage the last partial
+                    // instead of throwing away words the user already said.
+                    else -> if (speechHeard && lastPartial.isNotEmpty()) {
+                        mainHandler.post { callback.onResult(lastPartial) }
+                    } else {
+                        fail(callback, friendly(error))
+                    }
                 }
             }
 

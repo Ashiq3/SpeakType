@@ -55,7 +55,7 @@ class DashboardPage(BasePage):
             cards, "Local address", "…", small=True,
         )
         self.address_card.grid(row=1, column=0, columnspan=2, padx=(0, CARD_GAP // 2), pady=(0, CARD_GAP), sticky="nsew")
-        self.count_card, _, self.count_value = self._metric_card(cards, "Transcripts typed", "0")
+        self.count_card, _, self.count_value = self._metric_card(cards, "Recent deliveries (max 512)", "0")
         self.count_card.grid(row=1, column=2, padx=(CARD_GAP // 2, 0), pady=(0, CARD_GAP), sticky="nsew")
 
         self.build_card, _, self.build_value = self._metric_card(
@@ -187,7 +187,11 @@ class DashboardPage(BasePage):
                 f"{release['size'] / (1024 * 1024):.1f} MB  ·  built {built}",
             )
         else:
-            self._set_value(self.build_value, "No APK yet — build the app", colors["warning"])
+            self._set_value(
+                self.build_value,
+                "No APK yet — build the app or place an APK beside the exe",
+                colors["warning"],
+            )
         self._render_firewall_banner()
         self._render_preview()
         self._render_feed()

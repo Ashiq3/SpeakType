@@ -5,6 +5,7 @@ import datetime
 import hashlib
 import hmac
 import http.server
+import inspect
 import ipaddress
 import json
 import os
@@ -55,6 +56,15 @@ STARTUP_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 STARTUP_ENTRY = "SpeakType"
 FIREWALL_RULE_NAME = "SpeakType"
 FIREWALL_FLAG = "--allow-firewall"
+# Status messages (by prefix) that also deserve a tray toast via notify().
+NOTIFY_TRIGGERS = (
+    "Text was typed",
+    "Phone paired",
+    "Pairing failed",
+    "Text input failed",
+    "Text input may have failed",
+    "Certificate replaced",
+)
 
 
 def asset_path(name: str) -> Path:
@@ -171,14 +181,23 @@ def ensure_certificate(app_dir_path: Path | None = None) -> tuple[str, str, str]
     if key_path.exists() and cert_path.exists():
         try:
             certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
-            fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
-            return str(key_path), str(cert_path), fingerprint
-        except (ValueError, OSError):
-            for name in ("server-key.pem", "server-cert.pem"):
-                try:
-                    (directory / name).unlink()
-                except FileNotFoundError:
-                    pass
+            loaded_key = serialization.load_pem_private_key(
+                key_path.read_bytes(), password=None
+            )
+            certificate_public = certificate.public_key().public_bytes(
+                serialization.Encoding.DER,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            key_public = loaded_key.public_key().public_bytes(
+                serialization.Encoding.DER,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+            if certificate_public == key_public:
+                fingerprint = certificate.fingerprint(hashes.SHA256()).hex()
+                return str(key_path), str(cert_path), fingerprint
+        except Exception:
+            # Corrupt, unreadable, or mismatched pair: regenerate BOTH files below.
+            pass
 
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = issuer = x509.Name(
@@ -199,14 +218,18 @@ def ensure_certificate(app_dir_path: Path | None = None) -> tuple[str, str, str]
         )
         .sign(private_key, hashes.SHA256())
     )
-    key_path.write_bytes(
+    key_tmp = directory / "server-key.pem.tmp"
+    cert_tmp = directory / "server-cert.pem.tmp"
+    key_tmp.write_bytes(
         private_key.private_bytes(
             serialization.Encoding.PEM,
             serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         )
     )
-    cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    cert_tmp.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    os.replace(cert_tmp, cert_path)
+    os.replace(key_tmp, key_path)
     return (
         str(key_path),
         str(cert_path),
@@ -235,7 +258,30 @@ def _lan_candidate(address: str) -> tuple[int, str] | None:
     return None
 
 
+_LOCAL_IPV4_TTL_SECONDS = 5.0
+_local_ipv4_cache_lock = threading.Lock()
+_local_ipv4_cached_value: str | None = None
+_local_ipv4_cached_at = 0.0
+
+
 def local_ipv4_address() -> str:
+    """Cached wrapper: discovery touches sockets and is called on every GUI tick."""
+    global _local_ipv4_cached_value, _local_ipv4_cached_at
+    now = time.monotonic()
+    with _local_ipv4_cache_lock:
+        if (
+            _local_ipv4_cached_value is not None
+            and now - _local_ipv4_cached_at < _LOCAL_IPV4_TTL_SECONDS
+        ):
+            return _local_ipv4_cached_value
+    value = _discover_local_ipv4_address()
+    with _local_ipv4_cache_lock:
+        _local_ipv4_cached_value = value
+        _local_ipv4_cached_at = time.monotonic()
+    return value
+
+
+def _discover_local_ipv4_address() -> str:
     """Discover the LAN address the phone can reach.
 
     While a VPN is connected the default route points at its adapter and yields a
@@ -307,6 +353,17 @@ def newest_apk(paths) -> Path | None:
     return newest[0] if newest else None
 
 
+def frozen_exe_apk_paths() -> list[Path]:
+    """APKs placed beside the frozen exe (dist/SpeakType.exe), when running frozen."""
+    if not getattr(sys, "frozen", False):
+        return []
+    try:
+        exe_dir = Path(sys.executable).resolve().parent
+    except Exception:
+        return []
+    return [exe_dir / "app-debug.apk", exe_dir / "app-release.apk"]
+
+
 def on_interactive_desktop() -> bool:
     """Reject lock/UAC secure desktops before inserting any characters."""
     desktop = user32.OpenInputDesktop(0, False, DESKTOP_READOBJECTS)
@@ -376,13 +433,54 @@ def _send_input(events: list[InputEvent]) -> int:
     return int(send_input(len(events), array, ctypes.sizeof(InputEvent)))
 
 
-def type_unicode_text(text: str, delay_ms: float = 0.0) -> int:
-    """Type Unicode into the currently focused Windows control without the clipboard."""
+class ForegroundChangedDuringTyping(Exception):
+    """The focused window changed mid-typing; ``inserted_events`` were already sent."""
+
+    def __init__(self, inserted_events: int = 0) -> None:
+        super().__init__("Foreground window changed during typing")
+        self.inserted_events = inserted_events
+
+
+def _foreground_window() -> int:
+    try:
+        return int(ctypes.windll.user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
+def _invoke_typer(text: str, delay_ms: float, foreground_hwnd: int) -> int:
+    """Call the (possibly test-stubbed) typer, passing the foreground only if it accepts it."""
+    typer = type_unicode_text
+    try:
+        parameters = inspect.signature(typer).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    accepts_foreground = "foreground_hwnd" in parameters or any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in parameters.values()
+    )
+    if accepts_foreground:
+        return typer(text, delay_ms, foreground_hwnd=foreground_hwnd)
+    return typer(text, delay_ms)
+
+
+def type_unicode_text(
+    text: str, delay_ms: float = 0.0, foreground_hwnd: int | None = None
+) -> int:
+    """Type Unicode into the currently focused Windows control without the clipboard.
+
+    With a delay each character is sent separately and the foreground window is
+    rechecked before every character; a change aborts via
+    :class:`ForegroundChangedDuringTyping` instead of typing into the wrong window.
+    The zero-delay path stays a single batch.
+    """
     if delay_ms <= 0:
         return _send_input(_events_for_text(text))
     sent = 0
     pause = delay_ms / 1000.0
     for character in text:
+        if foreground_hwnd is not None and _foreground_window() != foreground_hwnd:
+            raise ForegroundChangedDuringTyping(sent)
         sent += _send_input(_events_for_text(character))
         time.sleep(pause)
     return sent
@@ -410,27 +508,57 @@ def _comparable_path(value: str) -> str:
     return value.replace("/", "\\").lower()
 
 
-def firewall_rule_present(program: str | None = None) -> bool:
-    """True when an inbound rule already mentions this executable.
+def _firewall_port(port: int | None = None) -> int:
+    if port is not None:
+        try:
+            return int(port)
+        except (TypeError, ValueError):
+            return PORT
+    try:
+        return int(AppSettings.load().port)
+    except Exception:
+        return PORT
+
+
+def _firewall_output_is_scoped(text: str, target: str, port: int) -> bool:
+    """True when verbose netsh output shows this program scoped to port + local subnet."""
+    compact = _comparable_path(text).replace(" ", "").replace("\t", "")
+    return (
+        target in compact
+        and f"localport:{port}" in compact
+        and "localsubnet" in compact
+    )
+
+
+def firewall_rule_present(program: str | None = None, port: int | None = None) -> bool:
+    """True when the scoped inbound rule for this executable already exists.
 
     The rule name alone is not enough: a rule created by the Windows prompt carries a
-    different name, so the fallback scan looks for the program path in every inbound rule.
+    different name, so the fallback scan looks for the program path in every inbound
+    rule. A legacy broad rule (program only, any port/remote) does not count, so the
+    scoped replacement gets created.
     """
     target = _comparable_path(program or firewall_program())
+    resolved_port = _firewall_port(port)
     try:
         fast = _netsh(["show", "rule", f"name={FIREWALL_RULE_NAME}", "verbose"])
-        if target in _comparable_path(fast):
+        if _firewall_output_is_scoped(fast, target, resolved_port):
             return True
         full = _netsh(["show", "rule", "name=all", "dir=in", "verbose"])
-        return target in _comparable_path(full)
+        return _firewall_output_is_scoped(full, target, resolved_port)
     except (OSError, subprocess.SubprocessError):
         # If the firewall cannot be inspected, stay quiet rather than nagging the user.
         return True
 
 
-def add_firewall_rule(program: str | None = None) -> bool:
-    """Create the inbound allow rule. Only succeeds in an elevated process."""
+def add_firewall_rule(program: str | None = None, port: int | None = None) -> bool:
+    """Create the scoped inbound allow rule. Only succeeds in an elevated process.
+
+    Scoped to the configured TCP port and the local subnet on every profile; the
+    same-named legacy broad rule is deleted first so it cannot linger.
+    """
     target = program or firewall_program()
+    resolved_port = _firewall_port(port)
     try:
         # Delete first so a rule left behind by an older install path cannot linger.
         _netsh(["delete", "rule", f"name={FIREWALL_RULE_NAME}"])
@@ -444,6 +572,8 @@ def add_firewall_rule(program: str | None = None) -> bool:
                 "enable=yes",
                 "profile=any",
                 "protocol=TCP",
+                f"localport={resolved_port}",
+                "remoteip=localsubnet",
             ],
             capture_output=True,
             timeout=25,
@@ -498,6 +628,8 @@ def set_autostart(enabled: bool) -> None:
 class AppState:
     def __init__(self, app_dir_path: Path | None = None) -> None:
         self.lock = threading.RLock()
+        # Serializes the actual keyboard insertion so two dictations never interleave.
+        self.typing_lock = threading.Lock()
         self.app_dir = app_dir_path or APP_DIR
         self.settings: AppSettings | None = None
         self.session_token = load_session_token(self.app_dir)
@@ -510,6 +642,7 @@ class AppState:
         self.preview_text = ""
         self.preview_updated = 0.0
         self._release_source: tuple[str, int, int] | None = None
+        self._release_cache: tuple[tuple[int, int], dict] | None = None
         self.events: list[str] = []
         self._last_probe: tuple[str, float] = ("", 0.0)
 
@@ -532,20 +665,31 @@ class AppState:
         return self.app_dir / APP_RELEASE_NAME
 
     def app_release(self) -> dict | None:
+        """Metadata for the served APK, hashed only when (mtime_ns, size) changes."""
         path = self.app_release_path
+        try:
+            stat = path.stat()
+        except OSError:
+            self._release_cache = None
+            return None
+        cache_key = (stat.st_mtime_ns, stat.st_size)
+        if self._release_cache is not None and self._release_cache[0] == cache_key:
+            return dict(self._release_cache[1])
         try:
             data = path.read_bytes()
         except OSError:
             return None
-        return {
+        result = {
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
-            "modified": int(path.stat().st_mtime),
+            "modified": int(stat.st_mtime),
         }
+        self._release_cache = (cache_key, result)
+        return dict(result)
 
     def release_sources(self) -> list[Path]:
-        """Where a build may appear: the served copy and the Gradle output."""
-        return [self.app_release_path, BUILD_APK_PATH]
+        """Where a build may appear: served copy, Gradle output, and beside the frozen exe."""
+        return [self.app_release_path, BUILD_APK_PATH, *frozen_exe_apk_paths()]
 
     def sync_app_release(self, sources=None) -> dict | None:
         """Copy the newest complete build into the served path; None when nothing changed."""
@@ -610,15 +754,28 @@ class AppState:
 
     def reserve_delivery(self, message_id: str) -> None:
         self.delivered_ids[message_id] = "sending"
-        self._save_delivery_states()
+        try:
+            self._save_delivery_states()
+        except OSError:
+            # Nothing was typed yet, so roll the reservation back and let the caller reply 500.
+            self.delivered_ids.pop(message_id, None)
+            raise
 
     def finish_delivery(self, message_id: str, status: str) -> None:
+        # Terminal state is set in memory first: a disk failure after typing must
+        # neither lose the reply nor allow a duplicate retype in this session.
         self.delivered_ids[message_id] = status
-        self._save_delivery_states()
+        try:
+            self._save_delivery_states()
+        except OSError:
+            self.status("Delivery state could not be saved to disk (kept for this session only)")
 
     def forget_delivery(self, message_id: str) -> None:
         self.delivered_ids.pop(message_id, None)
-        self._save_delivery_states()
+        try:
+            self._save_delivery_states()
+        except OSError:
+            self.status("Delivery state could not be saved to disk (kept for this session only)")
 
     def set_preview(self, text: str) -> None:
         """Hold the in-progress transcript for the dashboard; nothing is typed for it."""
@@ -648,7 +805,10 @@ class AppState:
             del self.events[: len(self.events) - 200]
         callback = self.status_callback
         if callback:
-            callback(message)
+            try:
+                callback(message)
+            except Exception:  # pragma: no cover - a broken GUI must not break delivery
+                pass
 
 
 class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -705,7 +865,20 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
             self.state.note_probe(self.client_address[0])
             with self.state.lock:
                 paired = bool(self.state.session_token)
-            self._reply(200, {"ok": True, "paired": paired, "hostname": DEVICE_NAME})
+            typing_delay_ms = (
+                int(getattr(self.state.settings, "typing_delay_ms", 0) or 0)
+                if self.state.settings
+                else 0
+            )
+            self._reply(
+                200,
+                {
+                    "ok": True,
+                    "paired": paired,
+                    "hostname": DEVICE_NAME,
+                    "typing_delay_ms": typing_delay_ms,
+                },
+            )
             return
         if self.path == "/v1/app-release":
             if not self._authorised():
@@ -769,6 +942,8 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _pair(self, payload: dict) -> None:
         code = payload.get("code")
+        token: str | None = None
+        save_failed = False
         with self.state.lock:
             valid = (
                 isinstance(code, str)
@@ -778,10 +953,22 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
             )
             if valid:
                 token = secrets.token_urlsafe(32)
-                self.state.bootstrap_code = None
-                self.state.bootstrap_expires = 0.0
-                self.state.session_token = token
-                save_session_token(token, self.state.app_dir)
+                try:
+                    # Persist BEFORE consuming the code or assigning the token, so the
+                    # phone is never told it paired when this PC did not keep the token.
+                    save_session_token(token, self.state.app_dir)
+                except OSError:
+                    save_failed = True
+                else:
+                    self.state.bootstrap_code = None
+                    self.state.bootstrap_expires = 0.0
+                    self.state.session_token = token
+        if save_failed:
+            self.state.status(
+                "Pairing could not be saved on this PC — scan the same QR code again."
+            )
+            self._reply(500, {"ok": False, "error": "pair_save_failed"})
+            return
         if not valid:
             self.state.status(
                 f"Pairing failed from {self.client_address[0]} — the QR code expired "
@@ -793,12 +980,17 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
         self._reply(200, {"ok": True, "session_token": token, "hostname": DEVICE_NAME})
 
     def _send_text(self, payload: dict) -> None:
-        message_id = payload.get("id")
+        # Authenticate FIRST, before any payload validation.
+        if not self._authorised():
+            self._reply(401, {"ok": False, "error": "not_paired"})
+            return
+        raw_message_id = payload.get("id")
         text = payload.get("text")
         output = payload.get("output", "native")
         if (
-            not isinstance(message_id, str)
-            or len(message_id) > 80
+            not isinstance(raw_message_id, str)
+            or not raw_message_id.strip()
+            or len(raw_message_id) > 80
             or not isinstance(text, str)
             or not text.strip()
             or len(text) > MAX_TEXT
@@ -806,19 +998,10 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
         ):
             self._reply(400, {"ok": False, "error": "invalid_text"})
             return
+        message_id = raw_message_id.strip()
         text = textnorm.transform(text, output)
 
-        token = self.headers.get("Authorization", "")
-        if not token.startswith("Bearer "):
-            self._reply(401, {"ok": False, "error": "not_paired"})
-            return
-        supplied = token[7:]
-
         with self.state.lock:
-            expected = self.state.session_token
-            if not expected or not hmac.compare_digest(supplied, expected):
-                self._reply(401, {"ok": False, "error": "not_paired"})
-                return
             previous = self.state.delivered_ids.get(message_id)
             if previous == "done":
                 self._reply(200, {"ok": True, "duplicate": True})
@@ -829,7 +1012,7 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
             if not on_interactive_desktop():
                 self._reply(409, {"ok": False, "error": "secure_desktop"})
                 return
-            if not ctypes.windll.user32.GetForegroundWindow():
+            if not _foreground_window():
                 self._reply(409, {"ok": False, "error": "no_foreground_window"})
                 return
 
@@ -850,12 +1033,33 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
                 self._reply(500, {"ok": False, "error": "delivery_state_unavailable"})
                 return
 
-        # Typing runs outside the lock so a slow delay never freezes the GUI.
+        # Typing runs outside state.lock so a slow delay never freezes the GUI, but
+        # under typing_lock so two dictations can never interleave character by character.
         expected_events = len(safe_text.encode("utf-16-le"))
         delay_ms = getattr(self.state.settings, "typing_delay_ms", 0) if self.state.settings else 0
-        try:
-            inserted = type_unicode_text(safe_text, delay_ms)
-        except Exception:
+        inserted = 0
+        foreground_changed = False
+        input_failed = False
+        no_foreground = False
+        with self.state.typing_lock:
+            foreground_hwnd = _foreground_window()
+            if not foreground_hwnd:
+                no_foreground = True
+            else:
+                try:
+                    inserted = _invoke_typer(safe_text, delay_ms, foreground_hwnd)
+                except ForegroundChangedDuringTyping as exc:
+                    inserted = exc.inserted_events
+                    foreground_changed = True
+                except Exception:
+                    input_failed = True
+
+        if no_foreground:
+            with self.state.lock:
+                self.state.forget_delivery(message_id)
+            self._reply(409, {"ok": False, "error": "no_foreground_window"})
+            return
+        if input_failed:
             with self.state.lock:
                 self.state.forget_delivery(message_id)
             self._reply(500, {"ok": False, "error": "input_failed"})
@@ -867,7 +1071,7 @@ class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
             self._reply(500, {"ok": False, "error": "input_failed"})
             self.state.status("Text input failed — nothing was typed")
             return
-        uncertain = inserted != expected_events
+        uncertain = foreground_changed or inserted != expected_events
         with self.state.lock:
             if uncertain:
                 self.state.finish_delivery(message_id, "uncertain")
@@ -913,6 +1117,19 @@ class SpeakTypeService:
         self.server_thread: threading.Thread | None = None
         self.on_event: Callable[[str], None] | None = None
         self.notifier: Callable[[str], None] | None = None
+        # Route every status line to on_event (GUI refresh) and, for selected
+        # events, to the tray notifier. Both are re-read dynamically and guarded.
+        self.state.status_callback = self._handle_state_status
+
+    def _handle_state_status(self, message: str) -> None:
+        on_event = self.on_event
+        if on_event:
+            try:
+                on_event(message)
+            except Exception:  # pragma: no cover - a broken GUI must not break delivery
+                pass
+        if message.startswith(NOTIFY_TRIGGERS):
+            self.notify(message)
 
     @property
     def is_running(self) -> bool:
@@ -1012,15 +1229,38 @@ class SpeakTypeService:
         return image.resize((size, size), Image.Resampling.NEAREST)
 
     def unpair(self) -> None:
+        try:
+            delete_session_token(self.app_dir)
+        except OSError:
+            # The DPAPI file would resurrect the pairing on restart, so do not clear
+            # the in-memory token or claim a clean unpair; the user can retry.
+            self.state.status(
+                "Phone unpairing failed — the saved pairing token could not be removed; "
+                "the phone is still paired on this PC"
+            )
+            return
+        save_failed = False
         with self.state.lock:
             self.state.session_token = None
             self.state.delivered_ids = {}
-            self.state._save_delivery_states()
-        delete_session_token(self.app_dir)
-        self.state.status("Phone unpaired")
+            try:
+                self.state._save_delivery_states()
+            except OSError:
+                save_failed = True
+        if save_failed:
+            self.state.status("Phone unpaired, but the delivery ledger could not be saved")
+        else:
+            self.state.status("Phone unpaired")
 
     def regenerate_certificate(self) -> str:
-        """Replace the certificate (invalidating any paired phone) and return its fingerprint."""
+        """Replace the certificate (invalidating any paired phone) and return its fingerprint.
+
+        When the TLS server is running it is stopped first and restarted afterwards,
+        so the new certificate is actually served without an app restart.
+        """
+        was_running = self.server is not None
+        if was_running:
+            self.stop()
         for name in ("server-key.pem", "server-cert.pem"):
             try:
                 (self.app_dir / name).unlink()
@@ -1031,6 +1271,8 @@ class SpeakTypeService:
         with self.state.lock:
             self.state.fingerprint = fingerprint
         self.state.status("Certificate replaced; pair the phone again")
+        if was_running:
+            self.start()
         return fingerprint
 
     def open_data_folder(self) -> None:
@@ -1042,7 +1284,10 @@ class SpeakTypeService:
             return
         notifier = self.notifier
         if notifier:
-            notifier(message)
+            try:
+                notifier(message)
+            except Exception:  # pragma: no cover - a broken tray must not break delivery
+                pass
 
 
 _SINGLE_INSTANCE_MUTEX = "Local\\SpeakType.SingleInstance"

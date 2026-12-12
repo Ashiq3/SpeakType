@@ -24,8 +24,9 @@ Uses a private `.venv`, not global Python. Run these from `windows/` on Windows 
 Requires JDK 17+ and Android SDK platform 36. Run from `android-app/` on Windows.
 - Build debug APK (the local compile check): `.\gradlew.bat assembleDebug`
   → `app/build/outputs/apk/debug/app-debug.apk`
-- Runtime smoke test is CI/emulator-only (needs `adb` and `$RUNNER_TEMP`): `scripts/emulator-smoke-test.sh`.
-  Do not run it against a physical device.
+- Runtime smoke test is manual/emulator-only, NOT a CI gate (needs `adb`, e.g. on `PATH` or at
+  `$RUNNER_TEMP/adb`, plus an emulator): `scripts/emulator-smoke-test.sh`.
+  Do not run it against a physical device, and do not wire it into required CI.
 
 ## Icons
 Every icon (exe, tray, window, Android launcher, logo) is generated from one drawing. After changing

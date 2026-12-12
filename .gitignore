@@ -2,6 +2,14 @@
 windows/.venv/
 windows/__pycache__/
 *.py[cod]
+.pytest_cache/
+
+# Secrets / local env files (the example template stays tracked)
+.env*
+!.env.example
+
+# Root build output
+/dist/
 
 # Android Studio / Gradle
 android-app/.gradle/
@@ -24,6 +32,7 @@ windows/*.spec
 android-app/.kotlin/
 
 # Keystores - only the shared debug key is tracked; release keys must never be committed
+*.jks
 android-app/app/keystore/*.jks
 !android-app/app/keystore/speaktype-debug.jks
 *.keystore

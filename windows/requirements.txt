@@ -1,5 +1,5 @@
-cryptography>=45.0
-Pillow>=11.0
-pystray>=0.19
-qrcode[pil]>=8.0
-customtkinter>=6.0.0
+cryptography>=45.0,<52
+Pillow>=11.0,<14
+pystray>=0.19,<0.20
+qrcode[pil]>=8.0,<9
+customtkinter>=6.0.0,<7

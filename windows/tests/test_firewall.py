@@ -12,15 +12,22 @@ class FirewallTests(unittest.TestCase):
     def test_comparable_path_unifies_separators_and_case(self):
         self.assertEqual(helper._comparable_path(r"C:\Apps/SpeakType.EXE"), r"c:\apps\speaktype.exe")
 
+    SCOPED_OUTPUT = (
+        "Program:  C:\\Apps\\SpeakType.exe\r\n"
+        "Protocol:  TCP\r\n"
+        "LocalPort:  48765\r\n"
+        "RemoteAddress:  LocalSubnet\r\n"
+    )
+
     def test_detects_rule_from_the_named_rule_query(self):
         calls: list[list[str]] = []
 
         def fake_netsh(args):
             calls.append(args)
-            return r"Program:  C:\Apps\SpeakType.exe"
+            return self.SCOPED_OUTPUT
 
         with mock.patch.object(helper, "_netsh", fake_netsh):
-            self.assertTrue(helper.firewall_rule_present(r"C:\Apps\SpeakType.exe"))
+            self.assertTrue(helper.firewall_rule_present(r"C:\Apps\SpeakType.exe", port=48765))
         self.assertEqual(len(calls), 1, "the full scan should not run when the named rule matches")
 
     def test_falls_back_to_scanning_every_inbound_rule(self):
@@ -28,15 +35,15 @@ class FirewallTests(unittest.TestCase):
 
         def fake_netsh(args):
             if "name=all" in args:
-                return r"Program:  C:\Apps\SpeakType.exe"
+                return self.SCOPED_OUTPUT
             return "\r\nNo rules match the specified criteria.\r\n"
 
         with mock.patch.object(helper, "_netsh", fake_netsh):
-            self.assertTrue(helper.firewall_rule_present(r"C:\Apps\SpeakType.exe"))
+            self.assertTrue(helper.firewall_rule_present(r"C:\Apps\SpeakType.exe", port=48765))
 
     def test_missing_rule_reports_false(self):
         with mock.patch.object(helper, "_netsh", lambda args: "nothing here"):
-            self.assertFalse(helper.firewall_rule_present(r"C:\Apps\SpeakType.exe"))
+            self.assertFalse(helper.firewall_rule_present(r"C:\Apps\SpeakType.exe", port=48765))
 
     def test_unreadable_firewall_is_not_reported_as_blocked(self):
         def boom(args):
@@ -44,7 +51,7 @@ class FirewallTests(unittest.TestCase):
 
         with mock.patch.object(helper, "_netsh", boom):
             self.assertTrue(
-                helper.firewall_rule_present(r"C:\Apps\SpeakType.exe"),
+                helper.firewall_rule_present(r"C:\Apps\SpeakType.exe", port=48765),
                 "an uninspectable firewall must not nag the user",
             )
 
@@ -59,7 +66,7 @@ class FirewallTests(unittest.TestCase):
         with mock.patch.object(helper, "_netsh", fake_netsh), mock.patch.object(
             helper.subprocess, "run", return_value=completed
         ) as run:
-            self.assertTrue(helper.add_firewall_rule(r"C:\Apps\SpeakType.exe"))
+            self.assertTrue(helper.add_firewall_rule(r"C:\Apps\SpeakType.exe", port=48765))
 
         self.assertEqual(seen[0][0], "delete")
         args = run.call_args[0][0]
@@ -68,13 +75,16 @@ class FirewallTests(unittest.TestCase):
         self.assertIn("action=allow", args)
         self.assertIn(r"program=C:\Apps\SpeakType.exe", args)
         self.assertIn("profile=any", args)
+        self.assertIn("protocol=TCP", args)
+        self.assertIn("localport=48765", args)
+        self.assertIn("remoteip=localsubnet", args)
 
     def test_add_rule_reports_netsh_failure(self):
         completed = mock.Mock(returncode=1)
         with mock.patch.object(helper, "_netsh", lambda args: ""), mock.patch.object(
             helper.subprocess, "run", return_value=completed
         ):
-            self.assertFalse(helper.add_firewall_rule(r"C:\Apps\SpeakType.exe"))
+            self.assertFalse(helper.add_firewall_rule(r"C:\Apps\SpeakType.exe", port=48765))
 
     def test_firewall_program_is_the_running_interpreter(self):
         self.assertEqual(

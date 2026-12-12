@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
  */
 class DictationService : Service() {
 
-    private enum class State { IDLE, LISTENING, FINALIZING, SENDING }
+    private enum class State { IDLE, LISTENING, FINALIZING, SENDING, FAILED }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
@@ -45,6 +45,15 @@ class DictationService : Service() {
     private var state = State.IDLE
     private var contentText = IDLE_TEXT
     private var lastNotificationUpdate = 0L
+
+    // A transcript whose send failed is retained here (id, text, output) instead of being lost:
+    // the FAILED notification offers Retry (same id) or, when delivery is uncertain, sending as
+    // a new message (fresh id). When the retry window ends the transcript moves to
+    // PendingTranscriptHolder for MainActivity to adopt.
+    private var pendingId: String? = null
+    private var pendingText: String? = null
+    private var pendingOutput: String = "native"
+    private var pendingUncertain: Boolean = false
 
     /** Fires when the recognizer never delivers a transcript after stop. */
     private val finalizeTimeout = Runnable {
@@ -58,31 +67,42 @@ class DictationService : Service() {
         if (state == State.LISTENING) stopSession()
     }
 
-    /** Backstop for a send that outlives the HTTP timeouts. */
+    /**
+     * Backstop for a send that outlives the HTTP timeouts. The outcome is unknown (the PC may
+     * have typed it), so the transcript is retained as uncertain rather than dropped.
+     */
     private val sendTimeout = Runnable {
-        if (state == State.SENDING) finishSession("Sending timed out. Check the PC connection.")
+        if (state == State.SENDING) {
+            failSend(
+                "Sending timed out. Check the PC text field first, then send as a new message.",
+                uncertain = true,
+            )
+        }
     }
 
     private val shutdownRunnable = Runnable { shutdown() }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        // Android 14+ refuses to start a microphone foreground service without RECORD_AUDIO
-        // (SecurityException from startForeground), so explain before entering the foreground.
+        // Android 14+ requires a microphone foreground service to post its notification right
+        // after startForegroundService(), even when the request turns out to be a no-op, so the
+        // channel and foreground notification always come first.
+        createChannel(this)
+        if (!ensureForeground()) return START_NOT_STICKY
+        // The permission gate runs inside the foreground: Android 14+ refuses to start a
+        // microphone foreground service without RECORD_AUDIO (SecurityException from
+        // startForeground), so explain through the session notification, not a silent stop.
         if ((action == ACTION_START || action == ACTION_QUICK) && !hasMicPermission(this)) {
-            notifyHint(this, MISSING_MIC_MESSAGE)
-            stopSelf()
+            finishSession(MISSING_MIC_MESSAGE)
             return START_NOT_STICKY
         }
-        createChannel(this)
-        // Android 14+ requires a microphone foreground service to post its notification right
-        // after startForegroundService(), even when the request turns out to be a no-op.
-        if (!ensureForeground()) return START_NOT_STICKY
         when (action) {
             // Both entries listen and then send once the speech ends; QUICK is the shade tap.
             ACTION_START, ACTION_QUICK -> startSession()
             ACTION_STOP -> stopSession()
             ACTION_CANCEL -> cancelSession()
+            ACTION_RETRY -> retryPendingSend()
+            ACTION_DISCARD_PENDING -> discardPending()
             // Without a user action there is no consent to open the microphone: release instead.
             else -> shutdown()
         }
@@ -189,9 +209,24 @@ class DictationService : Service() {
         mainHandler.removeCallbacks(sendTimeout)
         micSession?.cancel()
         micSession = null
+        clearPending()
         state = State.IDLE
         markActive(false)
         shutdown()
+    }
+
+    private fun clearPending() {
+        val id = pendingId
+        pendingId = null
+        pendingText = null
+        pendingUncertain = false
+        PendingTranscriptHolder.clear(id)
+    }
+
+    /** Discard the retained transcript behind the FAILED notification. */
+    private fun discardPending() {
+        clearPending()
+        finishSession("Unsent transcript discarded.")
     }
 
     private fun abortSession(message: String) {
@@ -205,18 +240,47 @@ class DictationService : Service() {
     // ------------------------------------------------------------------ sending
 
     private fun sendTranscript(transcript: String) {
+        val outputMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getString(KEY_OUTPUT_MODE, "native") ?: "native"
+        pendingId = UUID.randomUUID().toString()
+        pendingText = transcript
+        pendingOutput = outputMode
+        pendingUncertain = false
+        doSendPending()
+    }
+
+    /** Retry from the FAILED notification: same message id, unless delivery was uncertain. */
+    private fun retryPendingSend() {
+        if (state != State.FAILED || pendingText == null) {
+            shutdown()
+            return
+        }
+        if (pendingUncertain) {
+            // The PC may already have typed part of this under the old id; a resend must use a
+            // fresh id so the PC duplicate guard cannot silently drop (or double-type) it.
+            pendingId = UUID.randomUUID().toString()
+            pendingUncertain = false
+        }
+        doSendPending()
+    }
+
+    private fun doSendPending() {
+        val transcript = pendingText ?: return
+        val id = pendingId ?: UUID.randomUUID().toString().also { pendingId = it }
+        val outputMode = pendingOutput
         val connection = SecureConnectionStore(this).load()
         if (connection == null) {
-            finishSession("Not paired with a PC. Open SpeakType to pair.")
+            failSend("Not paired with a PC. Open SpeakType to pair.", uncertain = false)
             return
         }
         state = State.SENDING
         contentText = SENDING_TEXT
         updateNotification()
+        // Same scaled policy as MainActivity: typing cost comes from /v1/health, cached with
+        // the connection; the backstop sits comfortably beyond the HTTP read timeout.
+        val timeoutMs = computeSendTimeoutMs(transcript.length, connection.typingDelayMs)
         mainHandler.removeCallbacks(sendTimeout)
-        mainHandler.postDelayed(sendTimeout, SEND_TIMEOUT_MS)
-        val outputMode = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            .getString(KEY_OUTPUT_MODE, "native") ?: "native"
+        mainHandler.postDelayed(sendTimeout, timeoutMs + SEND_TIMEOUT_MARGIN_MS)
         worker.execute {
             try {
                 val response = postJson(
@@ -225,15 +289,17 @@ class DictationService : Service() {
                     connection.fingerprint,
                     "/v1/send",
                     JSONObject()
-                        .put("id", UUID.randomUUID().toString())
+                        .put("id", id)
                         .put("text", transcript)
                         .put("output", outputMode),
                     connection.sessionToken,
+                    readTimeoutMs = timeoutMs.coerceIn(1_000L, Int.MAX_VALUE.toLong()).toInt(),
                 )
                 if (!response.optBoolean("ok")) throw IllegalStateException("The PC did not accept the text.")
                 mainHandler.post {
                     if (state != State.SENDING) return@post
                     mainHandler.removeCallbacks(sendTimeout)
+                    clearPending()
                     finishSession(
                         if (response.optBoolean("duplicate")) "Already sent to PC" else "Sent to PC",
                     )
@@ -242,12 +308,46 @@ class DictationService : Service() {
                 mainHandler.post {
                     if (state != State.SENDING) return@post
                     mainHandler.removeCallbacks(sendTimeout)
-                    finishSession(
-                        "Could not send: ${error.message ?: "connection error"}",
-                    )
+                    val pcError = error as? PcHttpException
+                    val kind = pcError?.let {
+                        classifyPcSendError(it.status, it.errorCode, it.uncertain)
+                    } ?: PcSendErrorKind.OTHER
+                    when {
+                        kind == PcSendErrorKind.DELIVERY_UNCERTAIN -> failSend(
+                            "May have been partly typed on the PC. Check the text field, then send as a new message.",
+                            uncertain = true,
+                        )
+                        kind == PcSendErrorKind.SECURE_DESKTOP_OR_NO_WINDOW -> failSend(
+                            pcSendErrorGuidance(kind),
+                            uncertain = false,
+                        )
+                        kind == PcSendErrorKind.AUTH_REQUIRED -> failSend(
+                            pcSendErrorGuidance(kind),
+                            uncertain = false,
+                        )
+                        else -> failSend(
+                            "Could not send: ${error.message ?: "connection error"}",
+                            uncertain = false,
+                        )
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Keeps the failed transcript (id, text, output) behind a Retry notification instead of
+     * finishing the session and losing it. The service keeps the shade entry for
+     * [FAILED_DISPLAY_MS]; [shutdown] then hands the transcript to [PendingTranscriptHolder].
+     */
+    private fun failSend(message: String, uncertain: Boolean) {
+        pendingUncertain = uncertain
+        state = State.FAILED
+        contentText = message
+        markActive(false)
+        updateNotification()
+        mainHandler.removeCallbacks(shutdownRunnable)
+        mainHandler.postDelayed(shutdownRunnable, FAILED_DISPLAY_MS)
     }
 
     // ------------------------------------------------------------------ notification
@@ -275,9 +375,6 @@ class DictationService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val canStop = state == State.LISTENING || state == State.FINALIZING
-        val toggleLabel = if (canStop) "Stop & send" else "Talk"
-        val toggleAction = if (canStop) ACTION_STOP else ACTION_START
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mic)
             .setContentTitle("SpeakType")
@@ -287,7 +384,18 @@ class DictationService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setContentIntent(openAppIntent(this))
-            .addAction(notificationAction(toggleLabel, toggleAction, REQUEST_TOGGLE))
+        if (state == State.FAILED) {
+            // The transcript is still here: offer the send again (same id, or a fresh id when
+            // delivery was uncertain) and an explicit discard. No Talk toggle in this state.
+            val retryLabel = if (pendingUncertain) "Send as new" else "Retry"
+            builder.addAction(notificationAction(retryLabel, ACTION_RETRY, REQUEST_RETRY))
+            builder.addAction(notificationAction("Discard", ACTION_DISCARD_PENDING, REQUEST_DISCARD))
+            return builder.build()
+        }
+        val canStop = state == State.LISTENING || state == State.FINALIZING
+        val toggleLabel = if (canStop) "Stop & send" else "Talk"
+        val toggleAction = if (canStop) ACTION_STOP else ACTION_START
+        builder.addAction(notificationAction(toggleLabel, toggleAction, REQUEST_TOGGLE))
         // Once the text is on its way, Cancel cannot recall it; don't offer a false promise.
         if (state != State.SENDING) {
             builder.addAction(notificationAction("Cancel", ACTION_CANCEL, REQUEST_CANCEL))
@@ -346,6 +454,21 @@ class DictationService : Service() {
         mainHandler.removeCallbacks(shutdownRunnable)
         micSession?.cancel()
         micSession = null
+        // The retry window ended: hand any retained transcript to the app (which shows its
+        // retry/discard flow on next open) and say so, instead of losing it silently.
+        val retainedText = pendingText
+        val retainedId = pendingId
+        if (retainedText != null && retainedId != null) {
+            PendingTranscriptHolder.put(
+                RetainedTranscript(retainedId, retainedText, pendingOutput, pendingUncertain),
+            )
+            val hint = "An unsent transcript is saved in SpeakType. Open the app to retry it" +
+                if (pendingUncertain) " (check the PC field first, then send as new)." else "."
+            notifyHint(this, hint)
+            pendingId = null
+            pendingText = null
+            pendingUncertain = false
+        }
         state = State.IDLE
         markActive(false)
         try {
@@ -366,6 +489,8 @@ class DictationService : Service() {
         const val ACTION_START = "com.ashiqe.voicetopc.action.START"
         const val ACTION_STOP = "com.ashiqe.voicetopc.action.STOP"
         const val ACTION_CANCEL = "com.ashiqe.voicetopc.action.CANCEL"
+        const val ACTION_RETRY = "com.ashiqe.voicetopc.action.RETRY"
+        const val ACTION_DISCARD_PENDING = "com.ashiqe.voicetopc.action.DISCARD_PENDING"
 
         /** One-tap dictation from the notification shade; finalizes without a second tap. */
         const val ACTION_QUICK = "com.ashiqe.voicetopc.action.QUICK"
@@ -376,6 +501,8 @@ class DictationService : Service() {
         private const val REQUEST_TOGGLE = 10
         private const val REQUEST_CANCEL = 11
         private const val REQUEST_OPEN_APP = 12
+        private const val REQUEST_RETRY = 13
+        private const val REQUEST_DISCARD = 14
 
         private const val IDLE_TEXT = "Tap Talk to dictate"
         private const val LISTENING_TEXT = "Listening…"
@@ -387,7 +514,12 @@ class DictationService : Service() {
         /** On-device recognition finalizes quickly; the timeout only guards a stuck recognizer. */
         private const val FINALIZE_TIMEOUT_MS = 15_000L
         private const val SESSION_TIMEOUT_MS = 180_000L
-        private const val SEND_TIMEOUT_MS = 45_000L
+
+        /** Extra room beyond the scaled HTTP send timeout before the backstop fires. */
+        private const val SEND_TIMEOUT_MARGIN_MS = 15_000L
+
+        /** How long a failed-send Retry notification stays before the transcript is handed off. */
+        private const val FAILED_DISPLAY_MS = 120_000L
 
         /** How long the outcome message stays before the service releases the shade. */
         private const val MESSAGE_DISPLAY_MS = 5_000L

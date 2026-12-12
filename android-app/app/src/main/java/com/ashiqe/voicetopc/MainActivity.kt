@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -15,6 +16,8 @@ import android.graphics.drawable.RippleDrawable
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.Inet4Address
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -93,12 +96,19 @@ data class PcConnection(
     val sessionToken: String,
     val fingerprint: String,
     val hostname: String = "",
+    /** Typing delay (ms per character) last reported by `/v1/health`; 0 when absent. */
+    val typingDelayMs: Int = 0,
 )
 
-data class UpdateInfo(val sha256: String, val size: Long)
+// Update candidates are the typed UpdateCandidate from ProtocolHelpers.kt (PC or GITHUB source,
+// filename, sha256, size, optional versionCode, GitHub url), created atomically by the check
+// that found the build. Install code never re-guesses the source from connection state.
 
 class MainActivity : AppCompatActivity() {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
+    // Rediscovery sweeps run here, never on the single request worker, and are cancellable.
+    private val discoveryExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    @Volatile private var discoveryFuture: java.util.concurrent.Future<*>? = null
     private val preferences by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
 
     private lateinit var statusView: TextView
@@ -134,6 +144,7 @@ class MainActivity : AppCompatActivity() {
     private var lastVoiceError: String? = null
     private var pendingId: String? = null
     private var pendingText: String? = null
+    private var pendingOutput: String = "native"
     private var pendingUncertain: Boolean = false
     private var pendingMicStart = false
     private var lastMicTest: String? = null
@@ -144,8 +155,7 @@ class MainActivity : AppCompatActivity() {
     private var linkError: String? = null // cert | network
     // Bumped on every successful pairing so an older in-flight link check cannot overwrite it.
     private val connectionGeneration = AtomicInteger(0)
-    private var availableUpdate: UpdateInfo? = null
-    private var githubUpdateUrl: String? = null
+    private var availableUpdate: UpdateCandidate? = null
     private var updateBusy = false
     private var holdMode: Boolean = true
     private var themeMode: String = DEFAULT_THEME
@@ -237,9 +247,33 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        adoptRetainedTranscript()
         // Permission and engine choices can change in the phone settings while we are away.
         if (::permissionValue.isInitialized) refreshUi()
         checkLink()
+    }
+
+    /**
+     * Takes over a transcript the shade service retained after a failed send and handed off when
+     * its retry window ended, so it lands in the normal pending retry/discard flow instead of
+     * being lost. Only adopted when this screen has no pending transcript of its own.
+     */
+    private fun adoptRetainedTranscript() {
+        if (pendingText != null) return
+        val retained = PendingTranscriptHolder.take() ?: return
+        pendingId = retained.id
+        pendingText = retained.text
+        pendingOutput = retained.output
+        pendingUncertain = retained.uncertain
+        if (::statusView.isInitialized) {
+            setStatus(
+                if (retained.uncertain) {
+                    "A transcript from the shade may be partly typed on the PC. Check the field, then send it as a new message."
+                } else {
+                    "An unsent transcript from the shade is ready to retry."
+                },
+            )
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -260,8 +294,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun notifyUpdateAvailable(info: UpdateInfo, fromPc: Boolean) {
-        val source = if (fromPc) "your PC" else "GitHub"
+    private fun notifyUpdateAvailable(info: UpdateCandidate) {
+        val source = if (info.source == UpdateSource.PC) "your PC" else "GitHub"
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = androidx.core.app.NotificationCompat.Builder(this, "speaktype_updates")
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -288,8 +322,17 @@ class MainActivity : AppCompatActivity() {
                 if (generation != connectionGeneration.get()) return@execute
                 if (health.optBoolean("ok")) {
                     val hostname = health.optString("hostname")
-                    if (hostname.isNotEmpty() && hostname != connection.hostname) {
-                        SecureConnectionStore(this).save(connection.copy(hostname = hostname))
+                    // Cache the PC typing delay with the connection (additive health field,
+                    // default 0 when an older PC does not send it) for send timeout scaling.
+                    val typingDelayMs = health.optInt("typing_delay_ms", 0).coerceAtLeast(0)
+                    val refreshed = connection.copy(
+                        hostname = hostname.ifEmpty { connection.hostname },
+                        typingDelayMs = typingDelayMs,
+                    )
+                    if (refreshed.hostname != connection.hostname ||
+                        refreshed.typingDelayMs != connection.typingDelayMs
+                    ) {
+                        SecureConnectionStore(this).save(refreshed)
                     }
                     linkState = "connected"
                     linkError = null
@@ -297,19 +340,28 @@ class MainActivity : AppCompatActivity() {
                     linkState = "unreachable"
                     linkError = "network"
                 }
+                runOnUiThread { refreshUi(); autoCheckForUpdate() }
             } catch (error: Exception) {
                 if (generation != connectionGeneration.get()) return@execute
-                // Same-Wi-Fi sweep so a changed IP no longer needs a new QR scan.
-                val recovered = discoverPc(connection, generation)
-                if (generation != connectionGeneration.get()) return@execute
-                linkState = if (recovered) "connected" else "unreachable"
-                linkError = when {
-                    recovered -> null
-                    isCertificateError(error) -> "cert"
-                    else -> "network"
+                // Same-Wi-Fi sweep so a changed IP no longer needs a new QR scan. It runs on
+                // the separate discovery executor so it cannot starve ordinary requests.
+                discoveryFuture?.cancel(true)
+                discoveryFuture = discoveryExecutor.submit {
+                    val recovered = try {
+                        discoverPc(connection, generation)
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (generation != connectionGeneration.get()) return@submit
+                    linkState = if (recovered) "connected" else "unreachable"
+                    linkError = when {
+                        recovered -> null
+                        isCertificateError(error) -> "cert"
+                        else -> "network"
+                    }
+                    runOnUiThread { refreshUi(); autoCheckForUpdate() }
                 }
             }
-            runOnUiThread { refreshUi(); autoCheckForUpdate() }
         }
     }
 
@@ -318,24 +370,44 @@ class MainActivity : AppCompatActivity() {
         return text.contains("fingerprint", ignoreCase = true) || text.contains("certificate", ignoreCase = true)
     }
 
-    private fun discoverPc(connection: PcConnection, generation: Int): Boolean {
+    /** Own-subnet prefixes to sweep: active network first, Wi-Fi only as a fallback. */
+    private fun discoverySubnets(connection: PcConnection): Set<String> {
         // ponytail: single /24 sweep only; upgrade to mDNS when multiple subnets matter.
         val subnets = linkedSetOf<String>()
         try {
-            @Suppress("MissingPermission")
-            val wifi = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
-            val ip = wifi?.connectionInfo?.ipAddress ?: 0
-            if (ip != 0) {
-                val octets = intArrayOf(ip and 0xff, ip shr 8 and 0xff, ip shr 16 and 0xff, ip shr 24 and 0xff)
-                subnets.add("${octets[0]}.${octets[1]}.${octets[2]}")
+            val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val properties = connectivity?.activeNetwork?.let { connectivity.getLinkProperties(it) }
+            properties?.linkAddresses?.forEach { linkAddress ->
+                val address = linkAddress.address
+                if (address is Inet4Address) {
+                    val host = address.hostAddress ?: return@forEach
+                    val parts = host.split(".")
+                    if (parts.size == 4) subnets.add(parts.take(3).joinToString("."))
+                }
             }
         } catch (_: Exception) { }
+        if (subnets.isEmpty()) {
+            try {
+                @Suppress("MissingPermission")
+                val wifi = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+                val ip = wifi?.connectionInfo?.ipAddress ?: 0
+                if (ip != 0) {
+                    val octets = intArrayOf(ip and 0xff, ip shr 8 and 0xff, ip shr 16 and 0xff, ip shr 24 and 0xff)
+                    subnets.add("${octets[0]}.${octets[1]}.${octets[2]}")
+                }
+            } catch (_: Exception) { }
+        }
         try {
             val hostIp = InetAddress.getByName(connection.host).hostAddress ?: ""
             val parts = hostIp.split(".")
             if (parts.size == 4) subnets.add(parts.take(3).joinToString("."))
         } catch (_: Exception) { }
         if (subnets.isEmpty()) subnets.add("192.168.1")
+        return subnets
+    }
+
+    private fun discoverPc(connection: PcConnection, generation: Int): Boolean {
+        val subnets = discoverySubnets(connection)
         val pool = java.util.concurrent.Executors.newFixedThreadPool(24)
         return try {
             val futures = mutableListOf<java.util.concurrent.Future<Boolean>>()
@@ -345,12 +417,17 @@ class MainActivity : AppCompatActivity() {
                     futures.add(pool.submit<Boolean> {
                         try {
                             val health = getJson(host, connection.port, connection.fingerprint, "/v1/health", connection.sessionToken)
+                            if (!health.optBoolean("ok")) return@submit false
                             // The pinned certificate already proves this is the paired PC; a
-                            // renamed PC must not block rediscovery after an IP change.
-                            if (health.optBoolean("ok") && generation == connectionGeneration.get()) {
-                                SecureConnectionStore(this).save(connection.copy(host = host))
-                                true
-                            } else false
+                            // renamed PC must not block rediscovery after an IP change. The
+                            // generation is re-checked immediately before saving, so a pairing
+                            // completed during the sweep can never be overwritten.
+                            if (generation != connectionGeneration.get()) return@submit false
+                            val typingDelayMs = health.optInt("typing_delay_ms", 0).coerceAtLeast(0)
+                            SecureConnectionStore(this@MainActivity).save(
+                                connection.copy(host = host, typingDelayMs = typingDelayMs),
+                            )
+                            true
                         } catch (_: Exception) { false }
                     })
                 }
@@ -885,7 +962,10 @@ class MainActivity : AppCompatActivity() {
         val hasPending = pendingText != null
         retryButton.visibility = if (hasPending) View.VISIBLE else View.GONE
         discardButton.visibility = if (hasPending) View.VISIBLE else View.GONE
-        retryButton.isEnabled = connection != null && !listening && !pendingUncertain
+        // An uncertain outcome is never resent under the same id: this button then means
+        // "check the PC field, then send as a new message" and retryPending assigns a fresh id.
+        retryButton.text = if (pendingUncertain) "Send as new message" else "Retry sending"
+        retryButton.isEnabled = connection != null && !listening
         if (::talkButton.isInitialized) {
             val ready = connection != null && linkState == "connected"
             talkButton.mode = if (holdMode) TalkButton.Mode.HOLD else TalkButton.Mode.TAP
@@ -1130,12 +1210,16 @@ class MainActivity : AppCompatActivity() {
             try {
                 val json = JSONObject(raw)
                 require(json.optString("app") == "speaktype") { "This is not a SpeakType QR code." }
-                val host = json.getString("host")
+                // The PC only generates IPv4-literal QR codes: require and canonicalize one
+                // (hostnames are never resolved), and keep the port inside the PC's own bounds.
+                val host = canonicalIpv4Host(json.getString("host"))
+                    ?: throw IllegalArgumentException("The QR code does not contain an IPv4 PC address.")
                 val address = InetAddress.getByName(host)
                 require(address.isSiteLocalAddress || address.isLinkLocalAddress) {
                     "The QR code does not contain a local PC address."
                 }
                 val port = json.getInt("port")
+                require(isValidPcPort(port)) { "The QR code port is invalid." }
                 val code = json.getString("code")
                 val fingerprint = json.getString("fingerprint").lowercase()
                 require(fingerprint.matches(Regex("[0-9a-f]{64}"))) { "The certificate fingerprint is invalid." }
@@ -1202,6 +1286,7 @@ class MainActivity : AppCompatActivity() {
                 // The PC applies the chosen text format when typing.
                 pendingId = UUID.randomUUID().toString()
                 pendingText = text
+                pendingOutput = outputMode
                 pendingUncertain = false
                 refreshUi()
                 sendPending()
@@ -1253,6 +1338,7 @@ class MainActivity : AppCompatActivity() {
     private fun sendPending() {
         val transcript = pendingText ?: return
         val id = pendingId ?: UUID.randomUUID().toString().also { pendingId = it }
+        val output = pendingOutput
         val connection = SecureConnectionStore(this).load()
         if (connection == null) {
             setStatus("Not paired with a PC. The transcript is saved in this session; pair and retry.")
@@ -1261,6 +1347,9 @@ class MainActivity : AppCompatActivity() {
         }
         retryButton.isEnabled = false
         setStatus("Sending to your PC…")
+        // Scale the read timeout by the PC typing cost cached from /v1/health (see
+        // computeSendTimeoutMs in ProtocolHelpers.kt); DictationService uses the same policy.
+        val timeoutMs = computeSendTimeoutMs(transcript.length, connection.typingDelayMs)
         worker.execute {
             try {
                 val response = postJson(
@@ -1268,11 +1357,13 @@ class MainActivity : AppCompatActivity() {
                     connection.port,
                     connection.fingerprint,
                     "/v1/send",
-                    JSONObject().put("id", id).put("text", transcript).put("output", outputMode),
+                    JSONObject().put("id", id).put("text", transcript).put("output", output),
                     connection.sessionToken,
+                    readTimeoutMs = timeoutMs.coerceIn(1_000L, Int.MAX_VALUE.toLong()).toInt(),
                 )
                 if (!response.optBoolean("ok")) throw IllegalStateException("The PC did not accept the text.")
                 runOnUiThread {
+                    PendingTranscriptHolder.clear(id)
                     pendingId = null
                     pendingText = null
                     pendingUncertain = false
@@ -1280,21 +1371,52 @@ class MainActivity : AppCompatActivity() {
                     setStatus(if (response.optBoolean("duplicate")) "This text was already sent, so it was not duplicated." else "Text sent to your PC.")
                 }
             } catch (error: Exception) {
-                val uncertain = error.message?.contains("uncertain=true") == true
+                val pcError = error as? PcHttpException
+                val kind = pcError?.let { classifyPcSendError(it.status, it.errorCode, it.uncertain) }
+                    ?: PcSendErrorKind.OTHER
                 runOnUiThread {
-                    pendingUncertain = uncertain
-                    refreshUi()
-                    setStatus(if (uncertain) "Text may be partially entered on the PC. Retry is disabled; check the field, then discard this transcript." else "Could not send. The transcript is still on your phone; fix the connection and retry.")
+                    when (kind) {
+                        PcSendErrorKind.DELIVERY_UNCERTAIN -> {
+                            // Never auto-resend this id: the user checks the PC field, then the
+                            // button sends the same words as a NEW message (fresh id).
+                            pendingUncertain = true
+                            refreshUi()
+                            setStatus("Text may be partly entered on the PC. Check the field, then tap “Send as new message”.")
+                        }
+                        PcSendErrorKind.SECURE_DESKTOP_OR_NO_WINDOW -> {
+                            pendingUncertain = false
+                            refreshUi()
+                            setStatus(pcSendErrorGuidance(kind))
+                        }
+                        PcSendErrorKind.AUTH_REQUIRED -> {
+                            pendingUncertain = false
+                            refreshUi()
+                            setStatus(pcSendErrorGuidance(kind))
+                        }
+                        else -> {
+                            pendingUncertain = false
+                            refreshUi()
+                            setStatus("Could not send. The transcript is still on your phone; fix the connection and retry.")
+                        }
+                    }
                 }
             }
         }
     }
 
     private fun retryPending() {
+        if (pendingUncertain) {
+            // Delivery is uncertain: only an explicit user action may resend, and only under a
+            // fresh message id (the old id may already be partly typed on the PC).
+            pendingId = UUID.randomUUID().toString()
+            pendingUncertain = false
+            refreshUi()
+        }
         sendPending()
     }
 
     private fun discardPending() {
+        PendingTranscriptHolder.clear(pendingId)
         pendingId = null
         pendingText = null
         pendingUncertain = false
@@ -1303,16 +1425,95 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onUpdateButton() {
-        val connection = SecureConnectionStore(this).load()
-        if (availableUpdate != null) {
-            if (connection != null) installAvailableUpdate(connection) else installGitHubUpdate()
+        // Install exactly the candidate a check created — its recorded source decides the
+        // download path, never whether a PC connection happens to exist right now.
+        val candidate = availableUpdate
+        if (candidate != null) {
+            installCandidate(candidate)
             return
         }
+        val connection = SecureConnectionStore(this).load()
         if (connection == null) {
             checkGitHubUpdate(silent = false)
             return
         }
         checkPcUpdate(silent = false)
+    }
+
+    private fun installCandidate(candidate: UpdateCandidate) {
+        // Preflight the install permission before downloading anything, on both paths.
+        if (!packageManager.canRequestPackageInstalls()) {
+            setStatus("Allow SpeakType to install updates, then tap Install update again.")
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                )
+            } catch (_: Exception) {
+                setStatus("Open Settings and allow installs from SpeakType.")
+            }
+            return
+        }
+        val pcConnection = if (candidate.source == UpdateSource.PC) {
+            SecureConnectionStore(this).load()
+        } else {
+            null
+        }
+        if (candidate.source == UpdateSource.PC && pcConnection == null) {
+            // The PC candidate can no longer be fetched; re-check where a build does exist.
+            availableUpdate = null
+            refreshUi()
+            setStatus("No paired PC to download from. Checking GitHub instead…")
+            checkGitHubUpdate(silent = false)
+            return
+        }
+        val githubUrl = candidate.url
+        if (candidate.source == UpdateSource.GITHUB && githubUrl.isNullOrBlank()) {
+            availableUpdate = null
+            refreshUi()
+            setStatus("That update is missing its download address. Checking again…")
+            checkGitHubUpdate(silent = false)
+            return
+        }
+        updateBusy = true
+        refreshUi()
+        setStatus(
+            if (candidate.source == UpdateSource.PC) "Downloading the update from your PC…"
+            else "Downloading the update from GitHub…",
+        )
+        worker.execute {
+            try {
+                val bytes = when (candidate.source) {
+                    UpdateSource.PC -> {
+                        val pc = pcConnection
+                            ?: throw IllegalStateException("No paired PC to download the update from.")
+                        getBytes(pc.host, pc.port, pc.fingerprint, "/v1/app.apk", pc.sessionToken)
+                    }
+                    UpdateSource.GITHUB -> URL(requireNotNull(githubUrl)).openStream().use { it.readBytes() }
+                }
+                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                if (!digest.equals(candidate.sha256, ignoreCase = true)) {
+                    throw IllegalStateException("The downloaded file did not match the ${candidate.filename} checksum.")
+                }
+                if (candidate.size > 0 && bytes.size.toLong() != candidate.size) {
+                    throw IllegalStateException("The downloaded file size did not match ${candidate.filename}.")
+                }
+                val folder = File(cacheDir, "updates").apply { mkdirs() }
+                val target = File(folder, UPDATE_APK_NAME)
+                target.outputStream().use { it.write(bytes) }
+                runOnUiThread {
+                    updateBusy = false
+                    refreshUi()
+                    launchInstaller(target)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    updateBusy = false
+                    refreshUi()
+                    setStatus("Update download failed: ${error.message ?: "connection error"}")
+                }
+            }
+        }
     }
 
     private fun checkPcUpdate(silent: Boolean) {
@@ -1331,33 +1532,42 @@ class MainActivity : AppCompatActivity() {
                     "/v1/app-release",
                     connection.sessionToken,
                 )
-                val remote = release.optString("sha256").lowercase()
-                val size = release.optLong("size")
-                val found = if (remote.isNotEmpty() && remote != installedApkSha256()) {
-                    UpdateInfo(remote, size)
-                } else {
-                    null
-                }
-                runOnUiThread {
-                    updateBusy = false
-                    availableUpdate = found
-                    refreshUi()
-                    if (!silent) {
-                        setStatus(
-                            if (found != null) {
-                                "A newer build is on your PC (${found.size / 1024} KB). Tap Install update."
-                            } else {
-                                "The installed app already matches the build on your PC."
-                            }
-                        )
+                val found = pcUpdateCandidate(
+                    sha256Raw = release.optString("sha256"),
+                    size = release.optLong("size"),
+                    installedSha256 = installedApkSha256(),
+                    filename = release.optString("filename").ifBlank { "app-release.apk" },
+                )
+                if (found != null) {
+                    runOnUiThread {
+                        updateBusy = false
+                        availableUpdate = found
+                        refreshUi()
+                        if (!silent) {
+                            setStatus("A newer build is on your PC (${found.size / 1024} KB). Tap Install update.")
+                        }
+                        notifyUpdateAvailable(found)
                     }
-                    if (found != null) notifyUpdateAvailable(found, fromPc = true)
+                } else {
+                    // The PC build is not newer (or carries no usable checksum): fall back to
+                    // GitHub instead of declaring "up to date" from the PC alone.
+                    runOnUiThread {
+                        updateBusy = false
+                        availableUpdate = null
+                        refreshUi()
+                        if (!silent) setStatus("No newer build on your PC. Checking GitHub…")
+                        checkGitHubUpdate(silent = silent)
+                    }
                 }
             } catch (error: Exception) {
+                // Includes an unreachable PC and a 404 no_app_release: GitHub is the fallback
+                // source, so an update check never dead-ends on the PC alone.
                 runOnUiThread {
                     updateBusy = false
+                    availableUpdate = null
                     refreshUi()
-                    if (!silent) setStatus("Could not check for updates: ${error.message ?: "connection error"}")
+                    if (!silent) setStatus("Could not reach the PC for updates. Checking GitHub…")
+                    checkGitHubUpdate(silent = silent)
                 }
             }
         }
@@ -1366,8 +1576,10 @@ class MainActivity : AppCompatActivity() {
     private fun autoCheckForUpdate() {
         val connection = SecureConnectionStore(this).load()
         if (connection != null && linkState == "connected") {
+            // A PC that answers but offers nothing newer falls back to GitHub inside the check.
             checkPcUpdate(silent = true)
-        } else if (connection == null) {
+        } else {
+            // Unpaired or PC unreachable: GitHub is the only possible update source.
             checkGitHubUpdate(silent = true)
         }
     }
@@ -1388,54 +1600,6 @@ class MainActivity : AppCompatActivity() {
         null
     }
 
-    private fun installAvailableUpdate(connection: PcConnection) {
-        if (!packageManager.canRequestPackageInstalls()) {
-            setStatus("Allow SpeakType to install updates, then tap Install update again.")
-            try {
-                startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-                )
-            } catch (_: Exception) {
-                setStatus("Open Settings and allow installs from SpeakType.")
-            }
-            return
-        }
-        updateBusy = true
-        refreshUi()
-        setStatus("Downloading the update from your PC…")
-        worker.execute {
-            try {
-                val bytes = getBytes(
-                    connection.host,
-                    connection.port,
-                    connection.fingerprint,
-                    "/v1/app.apk",
-                    connection.sessionToken,
-                )
-                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                val expected = availableUpdate?.sha256
-                if (expected != null && digest != expected) {
-                    throw IllegalStateException("The downloaded file did not match the PC copy.")
-                }
-                val folder = File(cacheDir, "updates").apply { mkdirs() }
-                val target = File(folder, UPDATE_APK_NAME)
-                target.outputStream().use { it.write(bytes) }
-                runOnUiThread {
-                    updateBusy = false
-                    refreshUi()
-                    launchInstaller(target)
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    updateBusy = false
-                    refreshUi()
-                    setStatus("Update download failed: ${error.message ?: "connection error"}")
-                }
-            }
-        }
-    }
-
     private fun checkGitHubUpdate(silent: Boolean = false) {
         updateBusy = true
         refreshUi()
@@ -1454,30 +1618,27 @@ class MainActivity : AppCompatActivity() {
                 val responseText = connection.inputStream.use { it.bufferedReader().readText() }
                 connection.disconnect()
                 val release = JSONObject(responseText)
-                val assets = release.getJSONArray("assets")
-                var assetUrl: String? = null
-                var assetSha: String? = null
-                var assetSize: Long = 0
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    val name = asset.optString("name")
-                    if (name.endsWith(".apk")) {
-                        assetUrl = asset.optString("browser_download_url")
-                        assetSha = asset.optString("digest").removePrefix("sha256:")
-                        assetSize = asset.optLong("size")
-                        break
-                    }
+                val assetsJson = release.getJSONArray("assets")
+                val assets = mutableListOf<GithubAsset>()
+                for (i in 0 until assetsJson.length()) {
+                    val asset = assetsJson.getJSONObject(i)
+                    assets.add(
+                        GithubAsset(
+                            name = asset.optString("name"),
+                            browserDownloadUrl = asset.optString("browser_download_url"),
+                            size = asset.optLong("size"),
+                            digest = asset.optString("digest"),
+                        ),
+                    )
                 }
-                val installed = installedApkSha256()
-                val found = if (assetUrl != null && assetSha != null && assetSha != installed) {
-                    UpdateInfo(assetSha, assetSize)
-                } else null
+                // Exact asset only (never the first .apk, which is app-debug.apk), and the
+                // digest must be a real 64-hex SHA-256 — an absent digest is "" and invalid.
+                val found = githubUpdateCandidate(assets, installedApkSha256())
                 runOnUiThread {
                     updateBusy = false
                     availableUpdate = found
-                    githubUpdateUrl = assetUrl
                     refreshUi()
-                    if (found != null) notifyUpdateAvailable(found, fromPc = false)
+                    if (found != null) notifyUpdateAvailable(found)
                     if (!silent) setStatus(if (found != null) "A newer build is on GitHub. Tap Install update." else "Already up to date.")
                 }
             } catch (error: Exception) {
@@ -1490,55 +1651,80 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun installGitHubUpdate() {
-        val url = githubUpdateUrl ?: return
-        val expected = availableUpdate?.sha256
-        updateBusy = true
-        refreshUi()
-        setStatus("Downloading the update from GitHub…")
-        worker.execute {
-            try {
-                val bytes = URL(url).openStream().use { it.readBytes() }
-                val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                if (expected != null && digest != expected) {
-                    throw IllegalStateException("The downloaded file did not match.")
-                }
-                val folder = File(cacheDir, "updates").apply { mkdirs() }
-                val target = File(folder, UPDATE_APK_NAME)
-                target.outputStream().use { it.write(bytes) }
-                runOnUiThread {
-                    updateBusy = false
-                    refreshUi()
-                    launchInstaller(target)
-                }
-            } catch (error: Exception) {
-                runOnUiThread {
-                    updateBusy = false
-                    refreshUi()
-                    setStatus("Update download failed: ${error.message ?: "connection error"}")
-                }
-            }
+    /** SHA-256 fingerprints of every signing certificate for a package, however Android reports them. */
+    private fun signingCertFingerprints(info: PackageInfo): Set<String> {
+        val encoded = mutableListOf<ByteArray>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            val signatures = signingInfo?.signingCertificateHistory ?: signingInfo?.apkContentsSigners
+            signatures?.forEach { signature -> signature?.toByteArray()?.let { encoded.add(it) } }
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.forEach { signature -> signature?.toByteArray()?.let { encoded.add(it) } }
         }
+        return encoded.map { cert ->
+            MessageDigest.getInstance("SHA-256").digest(cert)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }.toSet()
     }
 
     private fun launchInstaller(file: File) {
+        val signingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+        }
+        // Fail closed: an unreadable archive never reaches the system installer.
+        val archive = packageManager.getPackageArchiveInfo(file.absolutePath, signingFlags)
+        if (archive == null) {
+            file.delete()
+            availableUpdate = null
+            refreshUi()
+            setStatus("The downloaded file could not be read as an app package, so nothing was installed.")
+            return
+        }
+        val installed = try {
+            packageManager.getPackageInfo(packageName, signingFlags)
+        } catch (_: Exception) {
+            null
+        }
+        if (installed == null) {
+            file.delete()
+            availableUpdate = null
+            refreshUi()
+            setStatus("Could not verify the installed app, so nothing was installed.")
+            return
+        }
         // Android rejects a downgrade with a bare "App not installed"; catch it here instead.
-        val archive = packageManager.getPackageArchiveInfo(file.absolutePath, 0)
-        if (archive != null) {
-            val installed = packageManager.getPackageInfo(packageName, 0)
-            val archiveCode = PackageInfoCompat.getLongVersionCode(archive)
-            val installedCode = PackageInfoCompat.getLongVersionCode(installed)
-            if (archiveCode < installedCode) {
-                file.delete()
-                availableUpdate = null
-                refreshUi()
-                setStatus(
-                    "That build (version $archiveCode) is older than the installed app " +
-                        "(version $installedCode), so it was not installed."
-                )
-                return
-            }
+        val archiveCode = PackageInfoCompat.getLongVersionCode(archive)
+        val installedCode = PackageInfoCompat.getLongVersionCode(installed)
+        if (archiveCode < installedCode) {
+            file.delete()
+            availableUpdate = null
+            refreshUi()
+            setStatus(
+                "That build (version $archiveCode) is older than the installed app " +
+                    "(version $installedCode), so it was not installed."
+            )
+            return
+        }
+        if (archive.packageName != packageName) {
+            file.delete()
+            availableUpdate = null
+            refreshUi()
+            setStatus("That file is a different app, so nothing was installed.")
+            return
+        }
+        // The archive must be signed by the same key as the installed app; a different key
+        // could never install over it and must not reach the installer prompt at all.
+        val archiveCerts = signingCertFingerprints(archive)
+        val installedCerts = signingCertFingerprints(installed)
+        if (archiveCerts.isEmpty() || installedCerts.isEmpty() || archiveCerts.intersect(installedCerts).isEmpty()) {
+            file.delete()
+            availableUpdate = null
+            refreshUi()
+            setStatus("That build is signed with a different key than the installed app, so nothing was installed.")
+            return
         }
         try {
             val uri = FileProvider.getUriForFile(this, "$packageName.updates", file)
@@ -1606,7 +1792,9 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         micSession?.cancel()
         stopMicSession()
+        discoveryFuture?.cancel(true)
         worker.shutdownNow()
+        discoveryExecutor.shutdownNow()
         super.onDestroy()
     }
 }
@@ -1621,6 +1809,7 @@ internal class SecureConnectionStore(private val context: Context) {
             .put("sessionToken", connection.sessionToken)
             .put("fingerprint", connection.fingerprint)
             .put("hostname", connection.hostname)
+            .put("typingDelayMs", connection.typingDelayMs)
             .toString()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -1649,6 +1838,7 @@ internal class SecureConnectionStore(private val context: Context) {
                 json.getString("sessionToken"),
                 json.getString("fingerprint"),
                 json.optString("hostname"),
+                json.optInt("typingDelayMs", 0).coerceAtLeast(0),
             )
         } catch (_: Exception) {
             preferences.edit().remove("connection_iv").remove("connection_data").apply()
@@ -1680,21 +1870,8 @@ internal fun postJson(
     path: String,
     body: JSONObject,
     sessionToken: String?,
-): JSONObject {
-    val trustManager = object : X509TrustManager {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            val certificate = chain?.firstOrNull() ?: throw SecurityException("PC certificate is missing.")
-            val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            if (!actual.equals(fingerprint, ignoreCase = true)) {
-                throw SecurityException("PC certificate fingerprint does not match.")
-            }
-        }
-    }
-    return openJson(trustManager, host, port, path, body.toString(), sessionToken, "POST")
-}
+    readTimeoutMs: Int? = null,
+): JSONObject = openJson(pinnedContext(fingerprint), host, port, path, body.toString(), sessionToken, "POST", readTimeoutMs)
 
 internal fun getJson(
     host: String,
@@ -1702,21 +1879,7 @@ internal fun getJson(
     fingerprint: String,
     path: String,
     sessionToken: String?,
-): JSONObject {
-    val trustManager = object : X509TrustManager {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            val certificate = chain?.firstOrNull() ?: throw SecurityException("PC certificate is missing.")
-            val actual = MessageDigest.getInstance("SHA-256").digest(certificate.encoded)
-                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            if (!actual.equals(fingerprint, ignoreCase = true)) {
-                throw SecurityException("PC certificate fingerprint does not match.")
-            }
-        }
-    }
-    return openJson(trustManager, host, port, path, null, sessionToken, "GET")
-}
+): JSONObject = openJson(pinnedContext(fingerprint), host, port, path, null, sessionToken, "GET", null)
 
 private fun getBytes(
     host: String,
@@ -1765,23 +1928,22 @@ private fun pinnedContext(fingerprint: String): SSLContext {
 }
 
 private fun openJson(
-    trustManager: X509TrustManager,
+    context: SSLContext,
     host: String,
     port: Int,
     path: String,
     requestText: String?,
     sessionToken: String?,
     method: String,
+    readTimeoutMs: Int?,
 ): JSONObject {
-    val context = SSLContext.getInstance("TLS").apply {
-        init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
-    }
     val url = URL("https://$host:$port$path")
     val connection = (url.openConnection() as HttpsURLConnection).apply {
         sslSocketFactory = context.socketFactory
         hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
         connectTimeout = if (method == "GET") 2_500 else 5_000
-        readTimeout = if (method == "GET") 4_000 else 30_000
+        readTimeout = readTimeoutMs?.coerceAtLeast(1_000)
+            ?: if (method == "GET") 4_000 else 30_000
         requestMethod = method
         if (requestText != null) {
             doOutput = true
@@ -1799,10 +1961,18 @@ private fun openJson(
         val status = connection.responseCode
         val stream = if (status in 200..299) connection.inputStream else connection.errorStream
         val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        val response = if (responseText.isBlank()) JSONObject() else JSONObject(responseText)
+        val response = try {
+            if (responseText.isBlank()) JSONObject() else JSONObject(responseText)
+        } catch (error: Exception) {
+            if (status in 200..299) throw error else JSONObject()
+        }
         if (status !in 200..299) {
-            val uncertain = response.optBoolean("uncertain")
-            throw IllegalStateException("HTTP $status: ${response.optString("error")}${if (uncertain) "; uncertain=true" else ""}")
+            // Typed PC error: HTTP status, the JSON `error` code and the `uncertain` flag.
+            throw PcHttpException(
+                status = status,
+                errorCode = response.optString("error"),
+                uncertain = response.optBoolean("uncertain"),
+            )
         }
         return response
     } finally {
