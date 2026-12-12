@@ -8,8 +8,8 @@
 
 Dictate on your Android phone and watch the text appear in the focused window on your Windows PC — over your own Wi-Fi. No cloud relay, no clipboard, no account.
 
-[![CI](https://github.com/foysalkhan288-rgb/voice-to-pc/actions/workflows/ci.yml/badge.svg)](https://github.com/foysalkhan288-rgb/voice-to-pc/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/foysalkhan288-rgb/voice-to-pc)](https://github.com/foysalkhan288-rgb/voice-to-pc/releases/latest)
+[![CI](https://github.com/Ashiq3/voice-to-pc/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashiq3/voice-to-pc/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Ashiq3/voice-to-pc)](https://github.com/Ashiq3/voice-to-pc/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
@@ -52,7 +52,7 @@ Dictate on your Android phone and watch the text appear in the focused window on
 
 ## Install
 
-Grab the latest build from [**Releases**](https://github.com/foysalkhan288-rgb/voice-to-pc/releases/latest): `SpeakType.exe`, `app-debug.apk`, `app-release.apk`, and `SHA256SUMS.txt`.
+Grab the latest build from [**Releases**](https://github.com/Ashiq3/voice-to-pc/releases/latest): `SpeakType.exe`, `app-debug.apk`, `app-release.apk`, and `SHA256SUMS.txt`.
 
 1. **Windows** — run `SpeakType.exe`. On first launch it registers autostart and asks once to allow phone connections through the firewall; answer **Yes** and confirm the administrator prompt.
 2. **Android** (8.0+) — install `app-debug.apk` (allow installing unknown apps when asked) and open **SpeakType**.
