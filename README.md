@@ -6,14 +6,18 @@
 
 **Speak. See it typed.**
 
-Dictate on your Android phone and watch the text appear in the focused window on your Windows PC — over your own Wi-Fi. No cloud relay, no clipboard, no account.
+Talk on your Android phone, and the words appear in the open window on your
+Windows PC — over your own Wi-Fi at home. No cloud. No account. No copying
+with the clipboard.
 
 [![CI](https://github.com/Ashiq3/SpeakType/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashiq3/SpeakType/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Ashiq3/SpeakType)](https://github.com/Ashiq3/SpeakType/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-[Install](#install) · [How it works](#how-it-works) · [Documentation](#documentation) · [Changelog](CHANGELOG.md)
+[Easy start](#easy-start-just-3-steps) · [How it works](#how-it-works-in-30-seconds) ·
+[Build it yourself](#build-it-yourself) · [Problems?](#problems-and-easy-fixes) ·
+[All documents](#all-documents)
 
 </div>
 
@@ -24,117 +28,259 @@ Dictate on your Android phone and watch the text appear in the focused window on
 | <img src="docs/screenshots/dark-home.png" width="260"> | <img src="docs/screenshots/dark-listening.png" width="260"> | <img src="docs/screenshots/desktop-dark.png" width="420"> |
 | <img src="docs/screenshots/light-home.png" width="260"> | <img src="docs/screenshots/dark-settings.png" width="260"> | <img src="docs/screenshots/desktop-light.png" width="420"> |
 
-## Why SpeakType
+---
 
-- **Private by design.** Audio never goes to the PC. With an offline language pack installed, recognition runs entirely on the phone; only recognized text travels, over HTTPS pinned to your PC's certificate fingerprint, on your local network only.
-- **No cloud, no account, no telemetry.** The developer runs no server. Pairing is a QR code between your two devices.
-- **Well-behaved typing.** Unicode keyboard events into the focused window — no clipboard use, no focus stealing, and a refusal to type on secure desktops (sign-in, UAC).
-- **Made for daily dictation.** Hold-to-talk or tap-to-talk, live preview on the PC, a trailing space after every insertion, Bengali / Banglish / English output, and one-tap in-app updates.
+## Easy start (just 3 steps)
 
-## Features
+You need: a **Windows 10/11 PC**, an **Android 8.0 or newer** phone, and
+**both devices on the same Wi-Fi network**.
 
-**Dictation**
-- Hold to talk (finalize on release) or Tap mode (tap to start, tap to send).
-- On-device speech recognition preferred; automatic online fallback only when the service cannot recognize offline.
-- Output in Bengali script, Banglish (phonetic), or English; optional automatic Bangla/English switching on Android 14+ when the service supports it.
-- Live partial transcripts in the PC dashboard; the final transcript is typed exactly once, with a trailing space so consecutive utterances never stick together.
-- Unsent transcripts survive a dropped link in memory: retry or discard after reconnecting. No history is kept.
+### Step 1 — Install on the PC
 
-**Pairing & updates**
-- QR-code pairing with TLS certificate pinning; the session token is DPAPI-encrypted on Windows and Keystore-encrypted on Android.
-- The phone rediscovers the PC after a Wi-Fi IP change on the same subnet.
-- In-app updates: an update card on the Talk screen (and a check in Settings) compares SHA-256 with the build served by your PC, or with GitHub Releases when unpaired. A downgrade guard refuses older builds.
+1. Download the latest files from
+   [**Releases**](https://github.com/Ashiq3/SpeakType/releases/latest):
+   `SpeakType.exe`, `app-debug.apk`, `app-release.apk`, `SHA256SUMS.txt`.
+2. Run `SpeakType.exe` on the PC.
+3. The first time, Windows asks to let phone connections through the
+   firewall. Click **Yes** and confirm the administrator prompt. This is
+   normal — it only opens SpeakType's own door, only for your own network.
 
-**Windows tray app**
-- Dashboard, Pair phone, Settings, and Security screens in the same design language as the phone app, dark and light.
-- Live activity feed, typed-transcript counter, and Live preview panel.
-- One-prompt Windows Firewall rule scoped to the app and its port; optional autostart; tray notifications; adjustable typing delay for apps that drop fast input.
+### Step 2 — Install on the phone
 
-## Install
+1. Copy `app-debug.apk` (or `app-release.apk`) to your phone and install it.
+2. Android may ask you to allow installs for SpeakType. Allow it **for
+   SpeakType only** (Settings → Security → Install unknown apps → SpeakType
+   → Allow).
 
-Grab the latest build from [**Releases**](https://github.com/Ashiq3/SpeakType/releases/latest): `SpeakType.exe`, `app-debug.apk`, `app-release.apk`, and `SHA256SUMS.txt`.
+### Step 3 — Pair them (connect phone to PC)
 
-1. **Windows** — run `SpeakType.exe`. On first launch it registers autostart and asks once to allow phone connections through the firewall; answer **Yes** and confirm the administrator prompt.
-2. **Android** (8.0+) — install `app-debug.apk` (allow installing unknown apps when asked) and open **SpeakType**.
-3. **Pair** — on the PC open **Pair phone**, scan the QR code with the phone, then click the target text field on the PC and hold the big button to talk.
+1. On the PC, open **Pair phone**. A QR code appears.
+2. On the phone, open **SpeakType** and scan that QR code. This pairing is
+   only between your two devices — there is no account and no server.
+3. On the PC, **click inside the text box** where you want words to appear
+   (for example, a chat box, document, or browser field).
+4. Hold the big talk button on the phone and speak. Let go — the finished
+   text is typed for you, with one space after it so your next sentence
+   never sticks to the last one.
 
-Both devices must be on the same Wi-Fi network. Prefer to build it yourself? See [Build from source](#build-from-source).
+Done. That is the whole setup.
 
-## How it works
+---
 
-```mermaid
-sequenceDiagram
-    participant Phone as Android phone
-    participant PC as Windows PC (tray app)
-    Note over Phone,PC: Pairing: QR code → POST /v1/pair → session token (TLS pinned to cert fingerprint)
-    Phone->>Phone: Recognize speech (on-device preferred)
-    Phone->>PC: POST /v1/preview (live partials, dashboard only)
-    Phone->>PC: POST /v1/send (final transcript + message id)
-    PC->>PC: SendInput Unicode events + trailing space, once
-    PC-->>Phone: { "ok": true }
-```
+## Why people like it
 
-The PC serves only local-network clients, caps request bodies, and persists delivered message ids so a retry never double-types. The wire contract is documented in [docs/API.md](docs/API.md); the component map in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Private.** Your voice recording never goes to the PC. With an offline
+  language pack installed on the phone, speech recognition happens fully on
+  the phone. Only the finished **text** travels to the PC, protected over
+  HTTPS on your home network only.
+- **No cloud, no account, no tracking.** The developer runs no server.
+  Pairing is just a QR code between your phone and your PC.
+- **It types politely.** Words go into the window you clicked. SpeakType
+  does not steal focus, does not use your clipboard, and refuses to type on
+  secure screens (sign-in screen, UAC prompts).
+- **Made for daily use.** Hold-to-talk or tap-to-talk, Bengali, Banglish,
+  or English output, a live preview on the PC, and easy in-app updates.
 
-## Requirements
+## What it can do
 
-| | End users | Building from source |
+**Talking and typing**
+
+- **Hold mode:** hold the button to talk, let go to send.
+- **Tap mode:** tap once to start, tap again to send.
+- Speech is recognised **on the phone first**. Only if that fails does it
+  try once online.
+- Output in **Bengali script**, **Banglish** (Bengali written in English
+  letters), or **English**. On Android 14+, the language button may switch
+  automatically between Bangla and English when the recogniser supports it.
+- You see a **live preview** of your words on the PC dashboard while you
+  talk. Typing happens **once**, only when the final text is sent — never
+  twice, even if a message is retried.
+- If Wi-Fi drops, unsent text stays safely in the phone's memory. You can
+  retry or throw it away after reconnecting. No history of your words is
+  kept.
+
+**Pairing and updates**
+
+- Pairing uses a QR code and a locked connection (the phone checks the
+  PC's certificate fingerprint, so a stranger's device cannot pretend to
+  be your PC). The session token is stored locked on both devices.
+- If your PC gets a new Wi-Fi address (IP), tap **Reconnect** on the phone —
+  it usually finds the PC again by itself. No new scan is needed.
+- **Updates are in the app:** the Talk screen shows an update card when a
+  newer build is available (from your PC, or from GitHub Releases when not
+  paired). Tap it and install. Settings → *Check for app update* does the
+  same thing on demand. Older builds are refused, so you cannot go backwards
+  by mistake.
+
+**Windows app**
+
+- Screens: **Dashboard**, **Pair phone**, **Settings**, and **Security** —
+  in dark and light mode, matching the phone app.
+- Live activity feed, a counter of typed messages, and the live preview.
+- Optional autostart with Windows, tray notifications, and a typing-delay
+  setting for apps that lose fast typing.
+
+---
+
+## How it works in 30 seconds
+
+1. Your phone **listens** and turns your voice into words, on the phone.
+2. While you talk, partial words are shown as a **preview** on the PC
+   dashboard only. Nothing is typed yet.
+3. When you finish (let go / tap again), the phone sends the **final text**
+   to the PC, with a message ID so the same text can never be typed twice.
+4. The PC **types the text into your clicked window** (plus one space) and
+   replies "OK" to the phone.
+
+The PC only accepts connections from your local network, limits message
+sizes, and remembers delivered message IDs. The exact technical contract is
+in [docs/API.md](docs/API.md), and the design map is in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
+## You need (requirements)
+
+| | Normal users | Building from source |
 |---|---|---|
-| **Windows** | Windows 10/11 | Python 3.11+ |
-| **Android** | Android 8.0+, microphone, camera for pairing | JDK 17+, Android SDK platform 36 |
+| **Windows** | Windows 10/11 | Python 3.11 or newer |
+| **Android** | Android 8.0+, microphone, camera (for pairing) | JDK 17+, Android SDK platform 36 |
 
-## Build from source
+---
 
-**Windows** (from `windows/`, cmd or PowerShell):
+## Build it yourself
+
+There are two apps in this repo. They work together, but each is built
+separately.
+
+### Windows app (in the `windows/` folder)
+
+First time — run this once from the `windows/` folder:
 
 ```batch
-setup.bat          :: creates .venv, installs deps, launches
-run.bat            :: later runs, no console window
-build-exe.bat      :: standalone dist\SpeakType.exe
-.venv\Scripts\python.exe -m pytest tests/ -q
+setup.bat
 ```
 
-**Android** (from `android-app/`):
+This creates a private `.venv` folder, installs everything, and launches
+the app. After that:
 
 ```batch
+run.bat
+```
+
+Other useful commands (also from `windows/`):
+
+```batch
+build-exe.bat                                      :: makes dist\SpeakType.exe
+.venv\Scripts\python.exe -m pytest tests/ -q       :: runs the tests
+```
+
+### Android app (in the `android-app/` folder)
+
+You need **JDK 17+** and **Android SDK platform 36**. From `android-app/`:
+
+```powershell
 .\gradlew.bat assembleDebug
-:: APK at app\build\outputs\apk\debug\app-debug.apk
 ```
 
-Every icon (exe, tray, window, launcher) is generated from one drawing: after changing artwork run `windows/.venv/Scripts/python.exe tools/make_icons.py` from the repo root, then rebuild.
+The finished APK is at `app\build\outputs\apk\debug\app-debug.apk`.
+
+> **Important — signing key:** every build must use the same fixed key that
+> is already in this repo (`android-app/app/keystore/speaktype-debug.jks`).
+> Do not change it. If the key changes, Android will refuse the update and
+> you would have to uninstall the app — which also deletes the pairing.
+> Normal rule: install the new APK **over** the old one, never uninstall
+> first.
+
+### Icons
+
+All icons (app icon, tray icon, window icon, phone launcher icon, logo)
+come from **one drawing**. If you change the artwork, run this from the
+repo root, then rebuild:
+
+```batch
+windows\.venv\Scripts\python.exe tools\make_icons.py
+```
+
+Do not edit the individual icon files by hand.
+
+---
 
 ## Updating
 
-- **Phone** — the Talk screen shows an update card when a newer build exists (served by your PC, or GitHub Releases when unpaired); tap it to install through the system installer. Settings → *Check for app update* does the same on demand.
-- **Windows** — download the new `SpeakType.exe` from Releases and run it; your pairing and settings carry over.
+- **Phone:** tap the update card on the Talk screen (or Settings → *Check
+  for app update*). Install prompt comes from Android itself.
+- **Windows:** download the new `SpeakType.exe` from
+  [Releases](https://github.com/Ashiq3/SpeakType/releases/latest) and run
+  it. Your pairing and settings carry over.
 
-Release mechanics, signing, and the versioning rules live in [RELEASING.md](RELEASING.md).
+How releases and signing work: [RELEASING.md](RELEASING.md).
 
-## Documentation
+---
 
-| Doc | Contents |
+## Problems and easy fixes
+
+| Problem | Easy fix |
 |---|---|
-| [Architecture](docs/ARCHITECTURE.md) | Component map, state machines, storage, boundaries |
-| [API](docs/API.md) | `/v1` endpoints, request/response shapes, error codes |
+| Phone cannot see the PC (red dot) | Both devices must be on the **same Wi-Fi**. On the PC dashboard, allow the “phone connections” firewall banner (or the **Firewall** row in Settings) and confirm the administrator prompt. Then tap **Reconnect** on the phone. |
+| PC got a new Wi-Fi address | Tap **Reconnect** on the phone — it usually finds the PC again. Only scan a fresh QR code if you changed the PC port in Settings, or the Security screen shows a different certificate fingerprint (then use **Replace certificate** and pair again). |
+| Android blocks the install | Allow installs for SpeakType only: Settings → Security → Install unknown apps → SpeakType → Allow. If the dialog never appears, open that same settings screen manually. |
+| Update fails (“App not installed”) | Install the new APK **over** the old app, with the same shared key (see the signing note above). If you built with a different key, reinstall the shared-key build — or uninstall and re-pair as a last resort. |
+| Nothing gets typed | **Click the text field on the PC first** — SpeakType only types into the focussed window and never clicks for you. It also refuses secure desktops (sign-in, lock screen, UAC). Apps running as administrator may block typing — run the target app normally instead. |
+| Letters go missing in one app | In PC Settings, raise **Typing delay** (0–100 ms) a little. Leave it at 0 for most apps. |
+| Recognition sounds wrong | Install the **offline language pack** on the phone (Android Settings → System → Languages → speech-recognition offline packs; wording varies) to keep voice recognition fully on-device. Without a pack, recognition may go online, and the app retries online once. Banglish spelling is phonetic, so it may differ from your spelling. English mode uses `en-US` and transliterates leftover Bengali words — it is not a full translator. |
+| Still stuck | On the PC, the **Security** screen opens the data folder (`%LOCALAPPDATA%\SpeakType`) — check the certificate, token, and settings files are there. Last resort: **Unpair** on the Security screen and pair again with a fresh QR code (unpairing clears the saved token and message history on the PC). |
+
+Longer guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
+---
+
+## Project map (which folder does what)
+
+```text
+SpeakType/
+├── windows/          ← Windows tray app (Python)
+│   ├── setup.bat     ← first-time setup (creates .venv, installs, launches)
+│   ├── run.bat       ← start the app after setup
+│   ├── build-exe.bat ← build one standalone SpeakType.exe
+│   ├── speaktype.py  ← main Windows app
+│   ├── gui/          ← screens (Dashboard, Pair, Settings, Security)
+│   ├── tests/        ← automatic tests (.venv\Scripts\python.exe -m pytest tests/ -q)
+│   └── requirements.txt
+├── android-app/      ← Android phone app (Kotlin)
+│   ├── gradlew.bat assembleDebug   ← build app-debug.apk
+│   └── app/keystore/speaktype-debug.jks  ← fixed signing key — never change
+├── docs/             ← architecture, API, privacy, troubleshooting, screenshots
+├── tools/            ← make_icons.py (all icons from one drawing)
+├── website/          ← project website files
+└── .github/          ← automatic test/build checks (CI + releases)
+```
+
+---
+
+## All documents
+
+| Document | What is inside |
+|---|---|
+| [Architecture](docs/ARCHITECTURE.md) | How the parts fit together |
+| [API](docs/API.md) | The phone↔PC messages (`/v1`), error codes |
 | [Privacy](docs/PRIVACY.md) | What leaves each device, what is stored, permissions |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | Pairing, firewall, recognition, and typing fixes |
-| [Changelog](CHANGELOG.md) | User-visible changes per version |
-| [Releasing](RELEASING.md) | Versioning, CI, signing, release checklist |
-| [Contributing](CONTRIBUTING.md) | Dev setup, tests, PR and commit conventions |
-| [Security](SECURITY.md) | Private vulnerability reporting and scope |
-
-## Troubleshooting
-
-- **Phone can't see the PC** — allow the firewall banner on the Dashboard; confirm both devices are on the same Wi-Fi.
-- **Nothing was typed** — click the target field first; secure desktops (sign-in/UAC) and some elevated apps refuse injected input.
-- **PC got a new IP** — *Reconnect* on the phone usually finds it again on the same subnet.
-- **Update says "App not installed"** — the offered build must be newer and signed with the same key; the app now guards against downgrades itself.
-
-Full guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Pairing, firewall, recognition, typing fixes |
+| [Changelog](CHANGELOG.md) | What changed in each version |
+| [Releasing](RELEASING.md) | Versioning, signing, release checklist |
+| [Contributing](CONTRIBUTING.md) | Dev setup and pull-request rules |
+| [Security](SECURITY.md) | How to report a security problem privately |
 
 ## Contributing
 
-Contributions are welcome — bug reports, feature ideas, and pull requests. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and conventions, and the [Code of Conduct](CODE_OF_CONDUCT.md) for community expectations. Security issues go through [private advisories](SECURITY.md), never public issues.
+Bug reports, ideas, and pull requests are welcome. Please read
+[CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md) first. Keep changes small, add tests
+for new behaviour, and **never commit build files** (`dist/`, `build/`,
+`*.apk`) or any release keystore.
+
+Found a security problem? Report it privately through
+[SECURITY.md](SECURITY.md) — never in a public issue.
 
 ## License
 
