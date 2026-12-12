@@ -36,6 +36,14 @@ android {
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("KEY_ALIAS")
                 keyPassword = System.getenv("KEY_PASSWORD")
+            } else if (candidate != null) {
+                // KEYSTORE_FILE was set but points at a missing file (e.g. a path resolved
+                // relative to the wrong directory): fail loudly instead of silently
+                // signing the release build with the shared debug key.
+                throw GradleException(
+                    "KEYSTORE_FILE is set to '$storeFilePath' but that file does not exist; " +
+                        "refusing to fall back to the shared debug key for a release build."
+                )
             } else {
                 storeFile = file("keystore/speaktype-debug.jks")
                 storePassword = "voicetopc"
