@@ -40,6 +40,10 @@ MAX_DELIVERED_IDS = 512
 APP_RELEASE_NAME = "speaktype.apk"
 PREVIEW_TTL_SECONDS = 6.0
 RELEASE_WATCH_SECONDS = 2.0
+# Backstop for the (mtime, size) APK caches: a same-size rewrite inside one filesystem
+# timestamp tick would otherwise look "unchanged" forever, so entries are re-verified
+# by hash once they are this old.
+RELEASE_CACHE_TTL_SECONDS = 30.0
 MIN_APK_BYTES = 64 * 1024
 # The Gradle output, so a fresh build is served without running publish-apk.bat.
 BUILD_APK_PATH = (
@@ -641,8 +645,8 @@ class AppState:
         self.preview_callback: Callable[[], None] | None = None
         self.preview_text = ""
         self.preview_updated = 0.0
-        self._release_source: tuple[str, int, int] | None = None
-        self._release_cache: tuple[tuple[int, int], dict] | None = None
+        self._release_source: tuple[tuple[str, int, int], float] | None = None
+        self._release_cache: tuple[tuple[int, int], dict, float] | None = None
         self.events: list[str] = []
         self._last_probe: tuple[str, float] = ("", 0.0)
 
@@ -673,7 +677,11 @@ class AppState:
             self._release_cache = None
             return None
         cache_key = (stat.st_mtime_ns, stat.st_size)
-        if self._release_cache is not None and self._release_cache[0] == cache_key:
+        if (
+            self._release_cache is not None
+            and self._release_cache[0] == cache_key
+            and time.monotonic() - self._release_cache[2] < RELEASE_CACHE_TTL_SECONDS
+        ):
             return dict(self._release_cache[1])
         try:
             data = path.read_bytes()
@@ -684,7 +692,7 @@ class AppState:
             "sha256": hashlib.sha256(data).hexdigest(),
             "modified": int(stat.st_mtime),
         }
-        self._release_cache = (cache_key, result)
+        self._release_cache = (cache_key, result, time.monotonic())
         return dict(result)
 
     def release_sources(self) -> list[Path]:
@@ -701,7 +709,11 @@ class AppState:
         except OSError:
             return None
         signature = (str(newest), stat.st_mtime_ns, stat.st_size)
-        if signature == self._release_source:
+        if (
+            self._release_source is not None
+            and self._release_source[0] == signature
+            and time.monotonic() - self._release_source[1] < RELEASE_CACHE_TTL_SECONDS
+        ):
             return None
 
         target = self.app_release_path
@@ -716,7 +728,7 @@ class AppState:
         except OSError:
             unchanged = False
         if unchanged:
-            self._release_source = signature
+            self._release_source = (signature, time.monotonic())
             return None
 
         try:
@@ -727,7 +739,7 @@ class AppState:
             os.replace(temporary, target)
         except OSError:
             return None
-        self._release_source = signature
+        self._release_source = (signature, time.monotonic())
         return {
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),

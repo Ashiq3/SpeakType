@@ -310,6 +310,10 @@ class ServiceTests(unittest.TestCase):
         service.publish_newest_build()
 
         second = self._write_apk(build, b"b")
+        # Same-size rewrite can land in the same filesystem timestamp tick; a real
+        # rebuild minutes later would not, so make the mtime difference explicit.
+        moved = build.stat()
+        os.utime(build, ns=(moved.st_atime_ns, moved.st_mtime_ns + 1_000_000_000))
         self.assertTrue(service.publish_newest_build())
         self.assertNotEqual(first, second)
         self.assertEqual(service.state.app_release_path.read_bytes(), second)
