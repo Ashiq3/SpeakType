@@ -97,6 +97,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assertEqual(payload["error"], "not_paired")
 
+    def test_pairing_payload_identifies_voicebeam(self) -> None:
+        service = self._make_service()
+        self.assertEqual(service.new_pairing()["app"], "voicebeam")
+
     def test_pairing_then_send_types_text(self) -> None:
         service = self._make_service()
         port = self._port_of(service)

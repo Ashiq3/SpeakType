@@ -137,7 +137,7 @@ class DictationService : Service() {
             return
         }
         if (SecureConnectionStore(this).load() == null) {
-            finishSession("Not paired with a PC. Open SpeakType to pair.")
+            finishSession("Not paired with a PC. Open VoiceBeam to pair.")
             return
         }
 
@@ -271,7 +271,7 @@ class DictationService : Service() {
         val outputMode = pendingOutput
         val connection = SecureConnectionStore(this).load()
         if (connection == null) {
-            failSend("Not paired with a PC. Open SpeakType to pair.", uncertain = false)
+            failSend("Not paired with a PC. Open VoiceBeam to pair.", uncertain = false)
             return
         }
         state = State.SENDING
@@ -378,7 +378,7 @@ class DictationService : Service() {
     private fun buildNotification(): Notification {
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_mic)
-            .setContentTitle("SpeakType")
+            .setContentTitle("VoiceBeam")
             .setContentText(contentText)
             .setStyle(Notification.BigTextStyle().bigText(contentText))
             .setOngoing(true)
@@ -463,7 +463,7 @@ class DictationService : Service() {
             PendingTranscriptHolder.put(
                 RetainedTranscript(retainedId, retainedText, pendingOutput, pendingUncertain),
             )
-            val hint = "An unsent transcript is saved in SpeakType. Open the app to retry it" +
+            val hint = "An unsent transcript is saved in VoiceBeam. Open the app to retry it" +
                 if (pendingUncertain) " (check the PC field first, then send as new)." else "."
             notifyHint(this, hint)
             pendingId = null
@@ -510,7 +510,7 @@ class DictationService : Service() {
         private const val FINISHING_TEXT = "Finishing…"
         private const val SENDING_TEXT = "Sending…"
         private const val MISSING_MIC_MESSAGE =
-            "Microphone permission is required. Tap to open SpeakType and allow it."
+            "Microphone permission is required. Tap to open VoiceBeam and allow it."
 
         /** On-device recognition finalizes quickly; the timeout only guards a stuck recognizer. */
         private const val FINALIZE_TIMEOUT_MS = 15_000L
@@ -602,7 +602,7 @@ class DictationService : Service() {
                 val manager = context.getSystemService(NotificationManager::class.java) ?: return
                 val notification = Notification.Builder(context, CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_mic)
-                    .setContentTitle("SpeakType")
+                    .setContentTitle("VoiceBeam")
                     .setContentText(message)
                     .setStyle(Notification.BigTextStyle().bigText(message))
                     .setAutoCancel(true)

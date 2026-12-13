@@ -289,7 +289,7 @@ class MainActivity : AppCompatActivity() {
                 "speaktype_updates",
                 "App updates",
                 NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply { description = "Notifies when a newer SpeakType build is available." }
+            ).apply { description = "Notifies when a newer VoiceBeam build is available." }
             manager.createNotificationChannel(channel)
         }
     }
@@ -299,7 +299,7 @@ class MainActivity : AppCompatActivity() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val notification = androidx.core.app.NotificationCompat.Builder(this, "speaktype_updates")
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("SpeakType update available")
+            .setContentTitle("VoiceBeam update available")
             .setContentText("A newer build (${info.size / 1024} KB) is on $source. Tap to install.")
             .setPriority(androidx.core.app.NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
@@ -760,7 +760,7 @@ class MainActivity : AppCompatActivity() {
         )
         val shadeShow = button("Show Talk in the notification shade", primary = true) {
             DictationNotifications.ensureReady(this)
-            setStatus("SpeakType is pinned to the notification shade. Swipe down to reach it from any app.")
+            setStatus("VoiceBeam is pinned to the notification shade. Swipe down to reach it from any app.")
         }
         shadeCard.addView(shadeShow, buttonParams().apply { topMargin = space(2) })
         val shadeHide = button("Remove from the notification shade", style = ButtonStyle.QUIET) {
@@ -774,7 +774,7 @@ class MainActivity : AppCompatActivity() {
         val aboutCard = card()
         aboutCard.addView(Design.overline(this, "ABOUT"), matchWrap())
         aboutCard.addView(
-            Design.headline(this, "SpeakType ${BuildConfig.VERSION_NAME}"),
+            Design.headline(this, "VoiceBeam ${BuildConfig.VERSION_NAME}"),
             matchWrap().apply { topMargin = space(1) },
         )
         aboutCard.addView(
@@ -1072,7 +1072,7 @@ class MainActivity : AppCompatActivity() {
                         working ->
                             "Microphone works — the app heard sound (peak $peak). If Talk still fails, check the PC connection."
                         else ->
-                            "No sound reached the app (peak $peak). Allow Microphone for SpeakType, turn off any mic privacy switch, then test again."
+                            "No sound reached the app (peak $peak). Allow Microphone for VoiceBeam, turn off any mic privacy switch, then test again."
                     }
                 }
             }
@@ -1134,7 +1134,7 @@ class MainActivity : AppCompatActivity() {
     private fun copyDiagnostics() {
         val connection = SecureConnectionStore(this).load()
         val text = buildString {
-            appendLine("SpeakType ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("VoiceBeam ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
             appendLine("Android ${Build.VERSION.RELEASE} · SDK ${Build.VERSION.SDK_INT}")
             appendLine(
                 "Mic permission: " +
@@ -1151,7 +1151,7 @@ class MainActivity : AppCompatActivity() {
             appendLine(lastVoiceError ?: "Last voice error: none this session")
         }
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("SpeakType diagnostics", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText("VoiceBeam diagnostics", text))
         setStatus("Diagnostics copied. Paste them into the chat with me.")
     }
 
@@ -1212,7 +1212,7 @@ class MainActivity : AppCompatActivity() {
         worker.execute {
             try {
                 val json = JSONObject(raw)
-                require(json.optString("app") == "speaktype") { "This is not a SpeakType QR code." }
+                require(isSupportedPairingApp(json.optString("app"))) { "This is not a VoiceBeam QR code." }
                 // The PC only generates IPv4-literal QR codes: require and canonicalize one
                 // (hostnames are never resolved), and keep the port inside the PC's own bounds.
                 val host = canonicalIpv4Host(json.getString("host"))
@@ -1446,13 +1446,13 @@ class MainActivity : AppCompatActivity() {
     private fun installCandidate(candidate: UpdateCandidate) {
         // Preflight the install permission before downloading anything, on both paths.
         if (!packageManager.canRequestPackageInstalls()) {
-            setStatus("Allow SpeakType to install updates, then tap Install update again.")
+            setStatus("Allow VoiceBeam to install updates, then tap Install update again.")
             try {
                 startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
                 )
             } catch (_: Exception) {
-                setStatus("Open Settings and allow installs from SpeakType.")
+                setStatus("Open Settings and allow installs from VoiceBeam.")
             }
             return
         }
@@ -1610,13 +1610,13 @@ class MainActivity : AppCompatActivity() {
         worker.execute {
             try {
                 // `latest` is a prerelease tag, so /releases/latest (stable-only) would miss it.
-                val url = URL("https://api.github.com/repos/Ashiq3/SpeakType/releases/tags/latest")
+                val url = URL("https://api.github.com/repos/Ashiq3/voicebeam/releases/tags/latest")
                 val connection = (url.openConnection() as HttpsURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000
                     readTimeout = 15_000
                     setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "SpeakType")
+                    setRequestProperty("User-Agent", "VoiceBeam")
                 }
                 val responseText = connection.inputStream.use { it.bufferedReader().readText() }
                 connection.disconnect()

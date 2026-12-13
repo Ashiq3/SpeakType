@@ -1,4 +1,4 @@
-# Releasing SpeakType
+# Releasing VoiceBeam
 
 How versioned releases and production signing work.
 
@@ -20,8 +20,8 @@ Every push to `main` and every pull request runs `.github/workflows/ci.yml`:
 
 Every `v*` tag (or a manual run of the Release workflow with an existing tag) runs `.github/workflows/release.yml`:
 
-1. Builds both APKs and the Windows `SpeakType.exe` (PyInstaller on `windows-latest`)
-2. Publishes a versioned, non-prerelease GitHub release named `SpeakType vX.Y.Z` with all three artifacts plus `SHA256SUMS.txt`, using the matching `CHANGELOG.md` section as the release notes
+1. Builds both APKs and the Windows `VoiceBeam.exe` (PyInstaller on `windows-latest`)
+2. Publishes a versioned, non-prerelease GitHub release named `VoiceBeam vX.Y.Z` with all three artifacts plus `SHA256SUMS.txt`, using the matching `CHANGELOG.md` section as the release notes
 
 Manual rebuilds: Actions tab → `CI` or `Release` → `Run workflow`.
 
@@ -44,8 +44,8 @@ After switching to a real release key, existing installs must be uninstalled onc
 
 ## Windows exe
 
-- Tagged releases build `SpeakType.exe` in Actions (PyInstaller, same flags as `windows/build-exe.bat`) and attach it to the versioned release.
-- Locally, `windows/dist/SpeakType.exe` is built with `windows/build-exe.bat` (requires the venv from `setup.bat`).
+- Tagged releases build `VoiceBeam.exe` in Actions (PyInstaller, same flags as `windows/build-exe.bat`) and attach it to the versioned release.
+- Locally, `windows/dist/VoiceBeam.exe` is built with `windows/build-exe.bat` (requires the venv from `setup.bat`).
 - Notarization/code-signing for the exe is not set up yet; distributing unsigned exes will trigger SmartScreen. A code-signing certificate is the next hardening step.
 
 ## Checklist
@@ -54,5 +54,5 @@ After switching to a real release key, existing installs must be uninstalled onc
 - [ ] Push to `main`, wait for Actions `CI` ✓
 - [ ] Verify `latest` release has `app-debug.apk`, `app-release.apk`, `SHA256SUMS.txt`
 - [ ] Push the `vX.Y.Z` tag, wait for Actions `Release` ✓
-- [ ] Verify the versioned release has both APKs, `SpeakType.exe`, `SHA256SUMS.txt`, and changelog notes
+- [ ] Verify the versioned release has both APKs, `VoiceBeam.exe`, `SHA256SUMS.txt`, and changelog notes
 - [ ] Install the new APK on a phone, confirm auto-update prompt from PC/GitHub

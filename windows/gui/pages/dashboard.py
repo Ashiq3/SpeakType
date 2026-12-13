@@ -67,7 +67,7 @@ class DashboardPage(BasePage):
         buttons = ctk.CTkFrame(scroll, fg_color="transparent")
         buttons.pack(fill="x", pady=(CARD_GAP, 0))
         self.toggle_button = styled_button(
-            buttons, "Start SpeakType", "primary", command=self.toggle_server, width=170,
+            buttons, "Start VoiceBeam", "primary", command=self.toggle_server, width=170,
         )
         self.toggle_button.pack(side="left")
         styled_button(
@@ -87,7 +87,7 @@ class DashboardPage(BasePage):
         self.firewall_dot.pack(side="left", padx=(0, 10))
         body_label(
             banner_row,
-            "Your phone cannot reach this PC until Windows Firewall allows SpeakType.",
+            "Your phone cannot reach this PC until Windows Firewall allows VoiceBeam.",
             text_color=colors["text"], wraplength=420,
         ).pack(side="left", fill="x", expand=True)
         styled_button(
@@ -164,7 +164,7 @@ class DashboardPage(BasePage):
             self._set_value(self.server_value, "Stopped", colors["danger"])
             self.server_dot.set_color(colors["danger"])
             apply_button_style(self.toggle_button, "primary")
-            self.toggle_button.configure(text="Start SpeakType")
+            self.toggle_button.configure(text="Start VoiceBeam")
         paired = service.paired()
         self._set_value(
             self.phone_value,
@@ -231,6 +231,6 @@ class DashboardPage(BasePage):
             else:
                 service.start()
         except OSError as exc:
-            self.app.toast(f"Could not start SpeakType: {exc}")
+            self.app.toast(f"Could not start VoiceBeam: {exc}")
         self.refresh()
         self.app.refresh_status()

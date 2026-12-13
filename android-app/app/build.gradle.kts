@@ -10,7 +10,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.ashiqe.voicetopc"
+        applicationId = "com.ashiqe.voicebeam"
         minSdk = 26
         targetSdk = 36
         versionCode = 31

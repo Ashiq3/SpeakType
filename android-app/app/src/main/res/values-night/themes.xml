@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Night twin of Theme.SpeakType, used when the app runs its dark palette (the default).
+    Night twin of Theme.VoiceBeam, used when the app runs its dark palette (the default).
     It mirrors com.ashiqe.voicetopc.ui.Palette's dark values so the launch window, the recents
     thumbnail and the system bars are already dark before the first frame is drawn.
 -->
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Theme.SpeakType" parent="Theme.AppCompat.Light.NoActionBar">
+    <style name="Theme.VoiceBeam" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="colorPrimary">#4FC49A</item>
         <item name="colorPrimaryDark">#0C1210</item>
         <item name="colorAccent">#4FC49A</item>

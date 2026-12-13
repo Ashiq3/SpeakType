@@ -115,7 +115,7 @@ jobs:
       - name: Save builds as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: speaktype-android
+          name: voicebeam-android
           path: |
             android-app/app/build/outputs/apk/debug/app-debug.apk
             android-app/app/build/outputs/apk/release/app-release.apk
@@ -141,10 +141,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Build SpeakType.exe
+      - name: Build VoiceBeam.exe
         working-directory: windows
         run: >
-          pyinstaller --noconfirm --onefile --windowed --name SpeakType
+          pyinstaller --noconfirm --onefile --windowed --name VoiceBeam
           --icon assets\speaktype.ico --collect-all customtkinter
           --add-data "gui;gui" --add-data "settings.py;." --add-data "assets;assets"
           speaktype.py
@@ -152,8 +152,8 @@ jobs:
       - name: Save exe as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: speaktype-windows
-          path: windows/dist/SpeakType.exe
+          name: voicebeam-windows
+          path: windows/dist/VoiceBeam.exe
           if-no-files-found: error
 
   publish:
@@ -171,7 +171,7 @@ jobs:
       - name: Collect artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: speaktype-*
+          pattern: voicebeam-*
           merge-multiple: true
           path: dist
 
@@ -186,7 +186,7 @@ jobs:
       - name: Generate checksums
         run: |
           cd dist
-          sha256sum SpeakType.exe app-debug.apk app-release.apk > SHA256SUMS.txt
+          sha256sum VoiceBeam.exe app-debug.apk app-release.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Extract release notes from changelog
@@ -203,7 +203,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: SpeakType ${{ github.event.inputs.tag || github.ref_name }}
+          name: VoiceBeam ${{ github.event.inputs.tag || github.ref_name }}
           body_path: notes.md
           files: dist/*
           prerelease: false

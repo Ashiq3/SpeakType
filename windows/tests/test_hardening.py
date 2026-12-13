@@ -358,11 +358,12 @@ class UnpairFailureTests(_ServiceHarness, unittest.TestCase):
 
 
 class FirewallScopeTests(unittest.TestCase):
-    PROGRAM = r"C:\Apps\SpeakType.exe"
+    PROGRAM = r"C:\Apps\VoiceBeam.exe"
 
     def test_legacy_broad_rule_is_not_recognised_as_scoped(self) -> None:
         legacy = (
-            "Program:  C:\\Apps\\SpeakType.exe\r\n"
+            "Rule Name:  SpeakType\r\n"
+            "Program:  C:\\Apps\\VoiceBeam.exe\r\n"
             "LocalPort:  Any\r\n"
             "RemoteAddress:  Any\r\n"
         )
@@ -371,7 +372,7 @@ class FirewallScopeTests(unittest.TestCase):
 
     def test_scoped_rule_for_a_different_port_is_not_recognised(self) -> None:
         other_port = (
-            "Program:  C:\\Apps\\SpeakType.exe\r\n"
+            "Program:  C:\\Apps\\VoiceBeam.exe\r\n"
             "LocalPort:  9999\r\n"
             "RemoteAddress:  LocalSubnet\r\n"
         )
@@ -449,7 +450,7 @@ class FrozenApkSourceTests(unittest.TestCase):
         missing_build = self.root / "nope" / "app-debug.apk"
         with mock.patch.object(helper, "BUILD_APK_PATH", missing_build), mock.patch.object(
             helper.sys, "frozen", True, create=True
-        ), mock.patch.object(helper.sys, "executable", str(exe_dir / "SpeakType.exe")):
+        ), mock.patch.object(helper.sys, "executable", str(exe_dir / "VoiceBeam.exe")):
             sources = state.release_sources()
         # frozen_exe_apk_paths() resolves sys.executable, so compare resolved paths
         # (temp dirs may be given in 8.3 short form, e.g. RUNNER~1 on CI runners).
@@ -473,7 +474,7 @@ class FrozenApkSourceTests(unittest.TestCase):
         missing_build = self.root / "nope" / "app-debug.apk"
         with mock.patch.object(helper, "BUILD_APK_PATH", missing_build), mock.patch.object(
             helper.sys, "frozen", True, create=True
-        ), mock.patch.object(helper.sys, "executable", str(exe_dir / "SpeakType.exe")):
+        ), mock.patch.object(helper.sys, "executable", str(exe_dir / "VoiceBeam.exe")):
             self.assertTrue(service.publish_newest_build())
         self.assertEqual(service.state.app_release_path.read_bytes(), payload)
 

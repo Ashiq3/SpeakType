@@ -1,4 +1,4 @@
-"""Generate every SpeakType icon from one drawing.
+"""Generate every VoiceBeam icon from one drawing.
 
 Run from the repository root:
 
@@ -190,7 +190,7 @@ class _Bytes:
         return len(self.data)
 
 
-def _wordmark(icon: Image.Image, text: str = "SpeakType") -> Image.Image:
+def _wordmark(icon: Image.Image, text: str = "VoiceBeam") -> Image.Image:
     from PIL import ImageFont
 
     height = 256

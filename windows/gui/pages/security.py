@@ -100,7 +100,7 @@ class SecurityPage(BasePage):
 
     def replace_certificate(self) -> None:
         if not messagebox.askyesno(
-            "SpeakType",
+            "VoiceBeam",
             "Replace the certificate? The current phone pairing is invalidated and you must scan a new QR code.",
         ):
             return
@@ -112,7 +112,7 @@ class SecurityPage(BasePage):
         if not self.app.service.paired():
             self.app.toast("No phone is paired.")
             return
-        if not messagebox.askyesno("SpeakType", "Unpair the phone? Dictation stops until you pair again."):
+        if not messagebox.askyesno("VoiceBeam", "Unpair the phone? Dictation stops until you pair again."):
             return
         self.app.service.unpair()
         self.app.refresh_status()

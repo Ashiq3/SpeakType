@@ -1,8 +1,14 @@
 # Changelog
 
-All notable changes to SpeakType are documented here.
+All notable changes to VoiceBeam are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). This project uses semantic versioning for the Android `versionName` and the `vX.Y.Z` git tags.
+
+## [Unreleased]
+
+### Changed
+
+- Renamed SpeakType to VoiceBeam: GitHub repository `Ashiq3/voicebeam`, Windows executable `VoiceBeam.exe`, and Android applicationId `com.ashiqe.voicebeam`. Phone users updating from SpeakType builds reinstall the app once and re-pair by QR code; Windows settings and pairing migrate automatically.
 
 ## [v1.7.6] - 2026-11-12
 

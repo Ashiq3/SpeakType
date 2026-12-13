@@ -35,6 +35,20 @@ class ProtocolHelpersTest {
     }
 
     @Test
+    fun pairingAppAcceptsVoiceBeamAndLegacySpeakType() {
+        assertTrue(isSupportedPairingApp("voicebeam"))
+        // Legacy pre-rebrand QR codes must still pair.
+        assertTrue(isSupportedPairingApp("speaktype"))
+        // Exact match only, as before the rebrand.
+        assertFalse(isSupportedPairingApp("VoiceBeam"))
+        assertFalse(isSupportedPairingApp("SpeakType"))
+        assertFalse(isSupportedPairingApp("voicebeam "))
+        assertFalse(isSupportedPairingApp(""))
+        assertFalse(isSupportedPairingApp(null))
+        assertFalse(isSupportedPairingApp("other"))
+    }
+
+    @Test
     fun pcPortBoundsMirrorWindowsSettings() {
         assertFalse(isValidPcPort(0))
         assertFalse(isValidPcPort(1023))

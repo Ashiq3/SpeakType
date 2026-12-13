@@ -74,7 +74,7 @@ class SettingsPage(BasePage):
         ).pack(side="right", padx=(12, 0))
         caption_label(
             connection,
-            "Changing the port restarts SpeakType. Pairing is unaffected — the QR code carries "
+            "Changing the port restarts VoiceBeam. Pairing is unaffected — the QR code carries "
             "the new port, but re-scan if the phone is already paired with the old one.",
             wraplength=600,
         ).pack(fill="x", padx=CARD_PADDING, pady=(0, CARD_PADDING))
@@ -99,7 +99,7 @@ class SettingsPage(BasePage):
         minimized_row.pack(fill="x", padx=CARD_PADDING)
         styled_switch(minimized_row, variable=self.minimized_var).pack(side="right", padx=(12, 0))
         make_divider(startup)
-        autostart_row, _ = setting_row(startup, "Start with Windows", "Launch SpeakType automatically at sign-in.")
+        autostart_row, _ = setting_row(startup, "Start with Windows", "Launch VoiceBeam automatically at sign-in.")
         autostart_row.pack(fill="x", padx=CARD_PADDING)
         styled_switch(autostart_row, variable=self.autostart_var).pack(side="right", padx=(12, 0))
         make_divider(startup)
@@ -226,7 +226,7 @@ class SettingsPage(BasePage):
 
         if port != previous_port:
             if messagebox.askyesno(
-                "SpeakType", "The port changed. Restart SpeakType now to listen on the new port?"
+                "VoiceBeam", "The port changed. Restart VoiceBeam now to listen on the new port?"
             ):
                 self.app.restart_server()
                 self.app.toast("Restarted on the new port")

@@ -1,6 +1,6 @@
 # Architecture
 
-SpeakType has two codebases that communicate over the local network only. There is no cloud relay.
+VoiceBeam has two codebases that communicate over the local network only. There is no cloud relay.
 
 ## Component map
 
@@ -8,7 +8,7 @@ SpeakType has two codebases that communicate over the local network only. There 
 |---|---|---|
 | Windows service | `windows/speaktype.py` | TLS HTTPS server, pairing, transcript injection, APK serving |
 | Windows GUI | `windows/gui/app.py` plus `windows/gui/pages/` | Dashboard, Pair phone, Settings, Security, tray |
-| Windows settings | `windows/settings.py` | Persistent settings under `%LOCALAPPDATA%\SpeakType` |
+| Windows settings | `windows/settings.py` | Persistent settings under `%LOCALAPPDATA%\VoiceBeam` |
 | Android UI | `android-app/app/src/main/java/com/ashiqe/voicetopc/MainActivity.kt` | Launcher activity, pairing, dictation, update check |
 | Android service | `android-app/app/src/main/java/com/ashiqe/voicetopc/DictationService.kt` | Foreground dictation while another app owns the screen |
 | Android tile and boot | `DictationTileService.kt`, `BootReceiver.kt`, `DictationNotifications.kt` | Quick-settings tile, ready-notification re-post after reboot |
@@ -37,14 +37,14 @@ Speech comes from Android's speech service, preferring the on-device recognizer.
 
 Owns the TLS server lifecycle (`VoiceHTTPServer`, a `ThreadingHTTPServer` on `0.0.0.0`), pairing state, certificate lifecycle, and the APK release watcher.
 
-- TLS 1.2 minimum, self-signed certificate (`SpeakType`, 2048-bit RSA, 10 years) generated with the `cryptography` package if missing or corrupt.
+- TLS 1.2 minimum, self-signed certificate (`VoiceBeam` CN for newly generated certs; existing/migrated certs keep their original CN and fingerprint), 2048-bit RSA, 10 years, generated with the `cryptography` package if missing or corrupt.
 - `ensure_certificate()` reuses the existing certificate, otherwise regenerates it. The SHA-256 fingerprint is shown on the Security screen and embedded in the QR payload.
-- Session token is 256-bit random (`secrets.token_urlsafe(32)`), persisted under `%LOCALAPPDATA%\SpeakType` with DPAPI (`CryptProtectData`) so only the current user can read it.
+- Session token is 256-bit random (`secrets.token_urlsafe(32)`), persisted under `%LOCALAPPDATA%\VoiceBeam` with DPAPI (`CryptProtectData`) so only the current user can read it.
 - Pairing code is a one-time 180-second bootstrap token, issued only by `new_pairing()` when the Pair phone screen is open.
 - Input injection uses `SendInput` with `KEYEVENTF_UNICODE` events per UTF-16 code unit, per character, with an optional 0–100 ms typing delay. It checks `OpenInputDesktop` so it refuses on secure desktops (logon, UAC). It never uses the clipboard and never moves focus.
 - Firewall handling shells out to `netsh advfirewall` for inspection and rule creation, with elevation via `ShellExecuteW runas` (`--allow-firewall` helper mode).
-- Autostart writes `HKCU\...\Run\SpeakType` via `winreg`.
-- A named mutex (`Local\SpeakType.SingleInstance`) prevents a second instance after autostart.
+- Autostart writes `HKCU\...\Run\VoiceBeam` via `winreg` (a legacy `SpeakType` value is migrated and removed).
+- A named mutex (`Local\VoiceBeam.SingleInstance`) prevents a second instance after autostart.
 
 ### GUI (`windows/gui/`)
 
@@ -80,10 +80,10 @@ Boundaries:
 
 ## Data flow
 
-1. Pairing: the PC shows a QR code containing host, port, bootstrap code, and fingerprint. The phone POSTs the code to `/v1/pair`, receives a session token, and stores it encrypted.
+1. Pairing: the PC shows a QR code containing host, port, bootstrap code, fingerprint, and an `app` field (`voicebeam`; legacy `speaktype` payloads are still accepted by current Android builds). The phone POSTs the code to `/v1/pair`, receives a session token, and stores it encrypted.
 2. Dictation: the phone recognises speech, POSTs partials to `/v1/preview` for the dashboard Live preview panel, then POSTs the final transcript (with a message id) to `/v1/send`. The PC appends a trailing space and types it once into the focused window, then returns `{"ok": true}`.
-3. Update: the PC serves the newest complete APK it can find (Gradle output or `%LOCALAPPDATA%\SpeakType\speaktype.apk`). The phone compares SHA-256 via `/v1/app-release` and, if different, downloads via `/v1/app.apk`.
+3. Update: the PC serves the newest complete APK it can find (Gradle output or `%LOCALAPPDATA%\VoiceBeam\speaktype.apk`). The phone compares SHA-256 via `/v1/app-release` and, if different, downloads via `/v1/app.apk`.
 
 ## Storage
 
-All PC state lives under `%LOCALAPPDATA%\SpeakType`: `server-key.pem`, `server-cert.pem`, `session-token.dpapi`, `settings.json`, `delivered-ids.json`, and `speaktype.apk`. No transcript history is kept on either side.
+All PC state lives under `%LOCALAPPDATA%\VoiceBeam`: `server-key.pem`, `server-cert.pem`, `session-token.dpapi`, `settings.json`, `delivered-ids.json`, and `speaktype.apk`. On first run after the rename, the old `%LOCALAPPDATA%\SpeakType` folder is auto-migrated. No transcript history is kept on either side.

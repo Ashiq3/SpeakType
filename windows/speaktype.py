@@ -30,7 +30,7 @@ import textnorm
 from settings import AppSettings, app_dir
 
 
-APP_NAME = "SpeakType"
+APP_NAME = "VoiceBeam"
 APP_DIR = app_dir()
 PORT = 48765
 MAX_BODY = 64 * 1024
@@ -57,8 +57,10 @@ BUILD_APK_PATH = (
     / "app-debug.apk"
 )
 STARTUP_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-STARTUP_ENTRY = "SpeakType"
-FIREWALL_RULE_NAME = "SpeakType"
+STARTUP_ENTRY = "VoiceBeam"
+LEGACY_STARTUP_ENTRY = "SpeakType"
+FIREWALL_RULE_NAME = "VoiceBeam"
+LEGACY_FIREWALL_RULE_NAME = "SpeakType"
 FIREWALL_FLAG = "--allow-firewall"
 # Status messages (by prefix) that also deserve a tray toast via notify().
 NOTIFY_TRIGGERS = (
@@ -204,9 +206,7 @@ def ensure_certificate(app_dir_path: Path | None = None) -> tuple[str, str, str]
             pass
 
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    subject = issuer = x509.Name(
-        [x509.NameAttribute(NameOID.COMMON_NAME, "SpeakType")]
-    )
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, APP_NAME)])
     now = datetime.datetime.now(datetime.timezone.utc)
     certificate = (
         x509.CertificateBuilder()
@@ -358,7 +358,7 @@ def newest_apk(paths) -> Path | None:
 
 
 def frozen_exe_apk_paths() -> list[Path]:
-    """APKs placed beside the frozen exe (dist/SpeakType.exe), when running frozen."""
+    """APKs placed beside the frozen exe (dist/VoiceBeam.exe), when running frozen."""
     if not getattr(sys, "frozen", False):
         return []
     try:
@@ -534,22 +534,55 @@ def _firewall_output_is_scoped(text: str, target: str, port: int) -> bool:
     )
 
 
+def _firewall_scan_is_scoped(text: str, target: str, port: int) -> bool:
+    """Scoped check over netsh output that may list many rules, block by block.
+
+    Each rule is a block headed by ``Rule Name:``. Checking per block stops one
+    rule's program path combining with another rule's port/subnet, and a block
+    still carrying the legacy ``SpeakType`` rule name never counts on its own:
+    the new scoped ``VoiceBeam`` rule must be created (which deletes the legacy
+    one) before presence is reported. Output without rule-name headers (older
+    netsh, test fixtures) falls back to the whole-text check.
+    """
+    blocks: list[list[str]] = []
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if line.strip().lower().startswith("rule name:"):
+            if current is not None:
+                blocks.append(current)
+            current = [line]
+        elif current is not None:
+            current.append(line)
+    if current is not None:
+        blocks.append(current)
+    if not blocks:
+        return _firewall_output_is_scoped(text, target, port)
+    for block in blocks:
+        rule_name = block[0].split(":", 1)[1].strip() if ":" in block[0] else ""
+        if rule_name.casefold() == LEGACY_FIREWALL_RULE_NAME.casefold():
+            continue
+        if _firewall_output_is_scoped("\n".join(block), target, port):
+            return True
+    return False
+
+
 def firewall_rule_present(program: str | None = None, port: int | None = None) -> bool:
     """True when the scoped inbound rule for this executable already exists.
 
     The rule name alone is not enough: a rule created by the Windows prompt carries a
     different name, so the fallback scan looks for the program path in every inbound
-    rule. A legacy broad rule (program only, any port/remote) does not count, so the
-    scoped replacement gets created.
+    rule. A legacy broad rule (program only, any port/remote) does not count, and
+    neither does a rule still carrying the legacy ``SpeakType`` name, so the scoped
+    ``VoiceBeam`` replacement gets created. Only the new rule name is queried by name.
     """
     target = _comparable_path(program or firewall_program())
     resolved_port = _firewall_port(port)
     try:
         fast = _netsh(["show", "rule", f"name={FIREWALL_RULE_NAME}", "verbose"])
-        if _firewall_output_is_scoped(fast, target, resolved_port):
+        if _firewall_scan_is_scoped(fast, target, resolved_port):
             return True
         full = _netsh(["show", "rule", "name=all", "dir=in", "verbose"])
-        return _firewall_output_is_scoped(full, target, resolved_port)
+        return _firewall_scan_is_scoped(full, target, resolved_port)
     except (OSError, subprocess.SubprocessError):
         # If the firewall cannot be inspected, stay quiet rather than nagging the user.
         return True
@@ -559,12 +592,15 @@ def add_firewall_rule(program: str | None = None, port: int | None = None) -> bo
     """Create the scoped inbound allow rule. Only succeeds in an elevated process.
 
     Scoped to the configured TCP port and the local subnet on every profile; the
-    same-named legacy broad rule is deleted first so it cannot linger.
+    legacy ``SpeakType``-named rule and any same-named stale rule are deleted first
+    so neither broad predecessor can linger.
     """
     target = program or firewall_program()
     resolved_port = _firewall_port(port)
     try:
-        # Delete first so a rule left behind by an older install path cannot linger.
+        # Delete the legacy-named rule first (pre-rebrand migration), then any
+        # same-named rule left behind by an older install path.
+        _netsh(["delete", "rule", f"name={LEGACY_FIREWALL_RULE_NAME}"])
         _netsh(["delete", "rule", f"name={FIREWALL_RULE_NAME}"])
         completed = subprocess.run(
             [
@@ -605,13 +641,36 @@ def request_firewall_rule() -> bool:
     return int(result or 0) > 32  # ShellExecute returns >32 on success, an error code otherwise
 
 
+def _read_startup_value(key, name: str):
+    try:
+        return winreg.QueryValueEx(key, name)
+    except FileNotFoundError:
+        return None
+
+
+def _migrate_legacy_autostart(key) -> None:
+    """Carry a legacy ``SpeakType`` Run value over to ``VoiceBeam``, preserving its data."""
+    legacy = _read_startup_value(key, LEGACY_STARTUP_ENTRY)
+    if legacy is None:
+        return
+    if _read_startup_value(key, STARTUP_ENTRY) is None:
+        winreg.SetValueEx(key, STARTUP_ENTRY, 0, legacy[1], legacy[0])
+    try:
+        winreg.DeleteValue(key, LEGACY_STARTUP_ENTRY)
+    except FileNotFoundError:
+        pass
+
+
 def autostart_enabled() -> bool:
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_RUN_KEY) as key:
+    access = winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_RUN_KEY, 0, access) as key:
         try:
-            winreg.QueryValueEx(key, STARTUP_ENTRY)
+            _migrate_legacy_autostart(key)
+        except OSError:
+            pass  # best effort: the legacy value below still counts as enabled
+        if _read_startup_value(key, STARTUP_ENTRY) is not None:
             return True
-        except FileNotFoundError:
-            return False
+        return _read_startup_value(key, LEGACY_STARTUP_ENTRY) is not None
 
 
 def set_autostart(enabled: bool) -> None:
@@ -627,6 +686,11 @@ def set_autostart(enabled: bool) -> None:
                 winreg.DeleteValue(key, STARTUP_ENTRY)
             except FileNotFoundError:
                 pass
+        # Setting autostart under the new name supersedes the legacy value either way.
+        try:
+            winreg.DeleteValue(key, LEGACY_STARTUP_ENTRY)
+        except FileNotFoundError:
+            pass
 
 
 class AppState:
@@ -824,7 +888,7 @@ class AppState:
 
 
 class VoiceRequestHandler(http.server.BaseHTTPRequestHandler):
-    server_version = "SpeakType/1.0"
+    server_version = "VoiceBeam/1.0"
 
     @property
     def state(self) -> AppState:
@@ -1226,7 +1290,7 @@ class SpeakTypeService:
             self.state.bootstrap_code = code
             self.state.bootstrap_expires = time.monotonic() + PAIR_TTL_SECONDS
         return {
-            "app": "speaktype",
+            "app": "voicebeam",
             "host": local_ipv4_address(),
             "port": self.settings.port,
             "code": code,
@@ -1302,12 +1366,12 @@ class SpeakTypeService:
                 pass
 
 
-_SINGLE_INSTANCE_MUTEX = "Local\\SpeakType.SingleInstance"
+_SINGLE_INSTANCE_MUTEX = "Local\\VoiceBeam.SingleInstance"
 _single_instance_handle = None
 
 
 def claim_single_instance() -> bool:
-    """False when another SpeakType already owns the session mutex.
+    """False when another VoiceBeam already owns the session mutex.
 
     Autostart and a manual run.bat would otherwise race for the port and show an
     error dialog that looks like a failure.
@@ -1327,7 +1391,7 @@ def claim_single_instance() -> bool:
 
 def main() -> None:
     if os.name != "nt":
-        raise SystemExit("SpeakType is designed for Windows 10/11.")
+        raise SystemExit("VoiceBeam is designed for Windows 10/11.")
     if FIREWALL_FLAG in sys.argv:
         # Elevated helper launched by request_firewall_rule(): add the rule and leave.
         raise SystemExit(0 if add_firewall_rule() else 1)
@@ -1335,7 +1399,7 @@ def main() -> None:
         from tkinter import messagebox
 
         messagebox.showinfo(
-            APP_NAME, "SpeakType is already running. Open it from the tray icon."
+            APP_NAME, "VoiceBeam is already running. Open it from the tray icon."
         )
         return
     from gui.app import run_gui

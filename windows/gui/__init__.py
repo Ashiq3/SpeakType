@@ -1,1 +1,1 @@
-"""Desktop GUI package for SpeakType."""
+"""Desktop GUI package for VoiceBeam."""

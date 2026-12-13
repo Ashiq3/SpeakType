@@ -84,8 +84,8 @@ class VoiceToPcApp:
         except OSError as exc:
             messagebox.showerror(
                 APP_NAME,
-                f"SpeakType could not listen on port {self.settings.port}: {exc}\n\n"
-                "Another program may be using it. Change the port in Settings, then start SpeakType.",
+                f"VoiceBeam could not listen on port {self.settings.port}: {exc}\n\n"
+                "Another program may be using it. Change the port in Settings, then start VoiceBeam.",
             )
         try:
             set_autostart(self.settings.start_with_windows)
@@ -125,7 +125,7 @@ class VoiceToPcApp:
                 pass
             if messagebox.askyesno(
                 APP_NAME,
-                "Your phone cannot reach this PC until Windows Firewall allows SpeakType.\n\n"
+                "Your phone cannot reach this PC until Windows Firewall allows VoiceBeam.\n\n"
                 "Allow it now? Windows will ask you to confirm.",
             ):
                 self.fix_firewall()
@@ -338,7 +338,7 @@ class VoiceToPcApp:
             self.service.stop()
             self.service.start()
         except OSError as exc:
-            messagebox.showerror(APP_NAME, f"Could not restart SpeakType: {exc}")
+            messagebox.showerror(APP_NAME, f"Could not restart VoiceBeam: {exc}")
         self.refresh_status()
         for page in self.pages.values():
             page.on_settings_changed()

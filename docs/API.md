@@ -115,7 +115,7 @@ Errors:
 
 ## `GET /v1/app-release`
 
-APK metadata for the update check. Requires auth. For exe users the PC serves an `app-debug.apk` or `app-release.apk` placed beside `SpeakType.exe` when one is present there.
+APK metadata for the update check. Requires auth. For exe users the PC serves an `app-debug.apk` or `app-release.apk` placed beside `VoiceBeam.exe` when one is present there.
 
 Response `200` when an APK is available:
 

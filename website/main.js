@@ -181,8 +181,8 @@
   const render = () => {
     listenCard.setAttribute("aria-pressed", String(listening));
     listenTitle.textContent = listening
-      ? "SpeakType is listening…"
-      : "SpeakType is paused";
+      ? "VoiceBeam is listening…"
+      : "VoiceBeam is paused";
     listenStatus.textContent = listening
       ? "Listening — tap to stop"
       : "Paused — tap to listen";

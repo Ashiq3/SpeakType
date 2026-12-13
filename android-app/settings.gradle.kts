@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SpeakType"
+rootProject.name = "VoiceBeam"
 include(":app")

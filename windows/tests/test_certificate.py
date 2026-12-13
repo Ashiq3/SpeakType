@@ -34,6 +34,14 @@ class CertificateTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._temporary.cleanup()
 
+    def test_new_certificate_uses_voicebeam_common_name(self) -> None:
+        _, _, fingerprint = helper.ensure_certificate(self.directory)
+        certificate = x509.load_pem_x509_certificate((self.directory / "server-cert.pem").read_bytes())
+        cn = certificate.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)
+        self.assertEqual([attr.value for attr in cn], ["VoiceBeam"])
+        # A pre-existing pair is kept as-is, whatever CN it was minted with.
+        self.assertEqual(helper.ensure_certificate(self.directory)[2], fingerprint)
+
     def test_corrupt_key_only_regenerates_both_files(self) -> None:
         _, _, fingerprint = helper.ensure_certificate(self.directory)
         (self.directory / "server-key.pem").write_bytes(b"not a key")

@@ -51,7 +51,7 @@ class DictationTileService : TileService() {
             // Nothing can record yet: explain, and let the tap open the app to grant access.
             DictationService.notifyHint(
                 this,
-                "Microphone permission is required. Tap to open SpeakType and allow it.",
+                "Microphone permission is required. Tap to open VoiceBeam and allow it.",
             )
             openApp()
             applyState(false)

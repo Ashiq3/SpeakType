@@ -1,17 +1,17 @@
 <div align="center">
 
-<img src="docs/logo.png" alt="SpeakType" width="280">
+<img src="docs/logo.png" alt="VoiceBeam" width="280">
 
-# SpeakType
+# VoiceBeam
 
-**Speak. See it typed.**
+**Speak on your phone. Typed on your PC.**
 
 Talk on your Android phone, and the words appear in the open window on your
 Windows PC — over your own Wi-Fi at home. No cloud. No account. No copying
 with the clipboard.
 
-[![CI](https://github.com/Ashiq3/SpeakType/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashiq3/SpeakType/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Ashiq3/SpeakType)](https://github.com/Ashiq3/SpeakType/releases/latest)
+[![CI](https://github.com/Ashiq3/voicebeam/actions/workflows/ci.yml/badge.svg)](https://github.com/Ashiq3/voicebeam/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/Ashiq3/voicebeam)](https://github.com/Ashiq3/voicebeam/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
@@ -38,24 +38,26 @@ You need: a **Windows 10/11 PC**, an **Android 8.0 or newer** phone, and
 ### Step 1 — Install on the PC
 
 1. Download the latest files from
-   [**Releases**](https://github.com/Ashiq3/SpeakType/releases/latest):
-   `SpeakType.exe`, `app-debug.apk`, `app-release.apk`, `SHA256SUMS.txt`.
-2. Run `SpeakType.exe` on the PC.
+   [**Releases**](https://github.com/Ashiq3/voicebeam/releases/latest):
+   `VoiceBeam.exe` (Windows, from the latest tagged release),
+   `app-debug.apk` and `app-release.apk` (Android, from the rolling
+   `latest` release), plus `SHA256SUMS.txt`.
+2. Run `VoiceBeam.exe` on the PC.
 3. The first time, Windows asks to let phone connections through the
    firewall. Click **Yes** and confirm the administrator prompt. This is
-   normal — the rule opens only SpeakType's port, and only from local-subnet devices.
+   normal — the rule opens only VoiceBeam's port, and only from local-subnet devices.
 
 ### Step 2 — Install on the phone
 
 1. Copy `app-debug.apk` (or `app-release.apk`) to your phone and install it.
-2. Android may ask you to allow installs for SpeakType. Allow it **for
-   SpeakType only** (Settings → Security → Install unknown apps → SpeakType
+2. Android may ask you to allow installs for VoiceBeam. Allow it **for
+   VoiceBeam only** (Settings → Security → Install unknown apps → VoiceBeam
    → Allow).
 
 ### Step 3 — Pair them (connect phone to PC)
 
 1. On the PC, open **Pair phone**. A QR code appears.
-2. On the phone, open **SpeakType** and scan that QR code. This pairing is
+2. On the phone, open **VoiceBeam** and scan that QR code. This pairing is
    only between your two devices — there is no account and no server.
 3. On the PC, **click inside the text box** where you want words to appear
    (for example, a chat box, document, or browser field).
@@ -75,7 +77,7 @@ Done. That is the whole setup.
   HTTPS on your home network only.
 - **No cloud, no account, no tracking.** The developer runs no server.
   Pairing is just a QR code between your phone and your PC.
-- **It types politely.** Words go into the window you clicked. SpeakType
+- **It types politely.** Words go into the window you clicked. VoiceBeam
   does not steal focus, does not use your clipboard, and refuses to type on
   secure screens (sign-in screen, UAC prompts).
 - **Made for daily use.** Hold-to-talk or tap-to-talk, Bengali, Banglish,
@@ -108,7 +110,7 @@ Done. That is the whole setup.
   it usually finds the PC again by itself. No new scan is needed.
 - **Updates are in the app:** the Talk screen shows an update card when a
   newer build is available. The PC can serve an APK (`app-debug.apk` or
-  `app-release.apk`) placed beside `SpeakType.exe`; when the PC has no newer
+  `app-release.apk`) placed beside `VoiceBeam.exe`; when the PC has no newer
   build, is unreachable, or you are not paired, the phone falls back to
   GitHub Releases. Tap the card and install. Settings → *Check for app
   update* does the same thing on demand. Older builds are refused, so you
@@ -173,7 +175,7 @@ run.bat
 Other useful commands (also from `windows/`):
 
 ```batch
-build-exe.bat                                      :: makes dist\SpeakType.exe
+build-exe.bat                                      :: makes dist\VoiceBeam.exe
 .venv\Scripts\python.exe -m pytest tests/ -q       :: runs the tests
 ```
 
@@ -212,9 +214,13 @@ Do not edit the individual icon files by hand.
 
 - **Phone:** tap the update card on the Talk screen (or Settings → *Check
   for app update*). Install prompt comes from Android itself.
-- **Windows:** download the new `SpeakType.exe` from
-  [Releases](https://github.com/Ashiq3/SpeakType/releases/latest) and run
+- **Windows:** download the new `VoiceBeam.exe` from
+  [Releases](https://github.com/Ashiq3/voicebeam/releases/latest) and run
   it. Your pairing and settings carry over.
+- **Renamed from SpeakType (Unreleased):** users updating from SpeakType
+  builds reinstall the phone app once (new name, applicationId, and signing
+  key) and re-pair by QR code. Windows settings and pairing migrate
+  automatically.
 
 How releases and signing work: [RELEASING.md](RELEASING.md).
 
@@ -226,12 +232,12 @@ How releases and signing work: [RELEASING.md](RELEASING.md).
 |---|---|
 | Phone cannot see the PC (red dot) | Both devices must be on the **same Wi-Fi**. On the PC dashboard, allow the “phone connections” firewall banner (or the **Firewall** row in Settings) and confirm the administrator prompt. Then tap **Reconnect** on the phone. |
 | PC got a new Wi-Fi address | Tap **Reconnect** on the phone — it usually finds the PC again. Only scan a fresh QR code if you changed the PC port in Settings, or the Security screen shows a different certificate fingerprint (then use **Replace certificate** and pair again). |
-| Android blocks the install | Allow installs for SpeakType only: Settings → Security → Install unknown apps → SpeakType → Allow. If the dialog never appears, open that same settings screen manually. |
+| Android blocks the install | Allow installs for VoiceBeam only: Settings → Security → Install unknown apps → VoiceBeam → Allow. If the dialog never appears, open that same settings screen manually. |
 | Update fails (“App not installed”) | Install the new APK **over** the old app, with the same shared key (see the signing note above). If you built with a different key, reinstall the shared-key build — or uninstall and re-pair as a last resort. |
-| Nothing gets typed | **Click the text field on the PC first** — SpeakType only types into the focussed window and never clicks for you. It also refuses secure desktops (sign-in, lock screen, UAC). Apps running as administrator may block typing — run the target app normally instead. |
+| Nothing gets typed | **Click the text field on the PC first** — VoiceBeam only types into the focussed window and never clicks for you. It also refuses secure desktops (sign-in, lock screen, UAC). Apps running as administrator may block typing — run the target app normally instead. |
 | Letters go missing in one app | In PC Settings, raise **Typing delay** (0–100 ms) a little. Leave it at 0 for most apps. |
 | Recognition sounds wrong | Install the **offline language pack** on the phone (Android Settings → System → Languages → speech-recognition offline packs; wording varies) to keep voice recognition fully on-device. Without a pack, recognition may go online, and the app retries online once. Banglish spelling is phonetic, so it may differ from your spelling. English mode uses `en-US` and transliterates leftover Bengali words — it is not a full translator. |
-| Still stuck | On the PC, the **Security** screen opens the data folder (`%LOCALAPPDATA%\SpeakType`) — check the certificate, token, and settings files are there. Last resort: **Unpair** on the Security screen and pair again with a fresh QR code (unpairing clears the saved token and message history on the PC). |
+| Still stuck | On the PC, the **Security** screen opens the data folder (`%LOCALAPPDATA%\VoiceBeam`) — check the certificate, token, and settings files are there. Last resort: **Unpair** on the Security screen and pair again with a fresh QR code (unpairing clears the saved token and message history on the PC). |
 
 Longer guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
@@ -240,11 +246,11 @@ Longer guide: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 ## Project map (which folder does what)
 
 ```text
-SpeakType/
+VoiceBeam/
 ├── windows/          ← Windows tray app (Python)
 │   ├── setup.bat     ← first-time setup (creates .venv, installs, launches)
 │   ├── run.bat       ← start the app after setup
-│   ├── build-exe.bat ← build one standalone SpeakType.exe
+│   ├── build-exe.bat ← build one standalone VoiceBeam.exe
 │   ├── speaktype.py  ← main Windows app
 │   ├── gui/          ← screens (Dashboard, Pair, Settings, Security)
 │   ├── tests/        ← automatic tests (.venv\Scripts\python.exe -m pytest tests/ -q)

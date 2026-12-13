@@ -13,6 +13,13 @@ import java.util.Locale
 /** Port bounds mirror `windows/settings.py` (`MIN_PORT` / `MAX_PORT`). */
 fun isValidPcPort(port: Int): Boolean = port in 1024..65535
 
+/**
+ * QR `app` field acceptance: the current name plus the legacy pre-rebrand name, so QR codes
+ * printed by an older PC build still pair. Exact match, as before; anything else is rejected.
+ */
+fun isSupportedPairingApp(app: String?): Boolean =
+    app == "voicebeam" || app == "speaktype"
+
 private fun isStrictIpv4Literal(text: String): Boolean {
     val parts = text.split(".")
     if (parts.size != 4) return false
